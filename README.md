@@ -1,4 +1,4 @@
-# TenantHub1
+# TenantHub2
 
 Multi-tenant workspace built with .NET 11, ASP.NET Core, Blazor, API controllers, and SQLite.
 
