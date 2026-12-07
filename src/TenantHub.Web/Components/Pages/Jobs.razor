@@ -1,0 +1,197 @@
+@page "/jobs"
+@attribute [Authorize(Roles = AppRoles.TenantUsers)]
+@inject TenantApiClient Api
+@implements IDisposable
+
+<PageTitle>Jobs · TenantHub</PageTitle>
+
+<div class="jobs-page">
+<header class="page-header">
+    <div>
+        <h1>Jobs</h1>
+        <p class="lede">Search client jobs, then open one to edit the posting.</p>
+    </div>
+    <div class="page-actions">
+        <a class="button button-quiet" href="/jobs/board">Board</a>
+        <a class="button" href="@NewJobHref">New job</a>
+    </div>
+</header>
+
+@if (_error is not null)
+{
+    <p class="banner banner-error" role="alert">@_error</p>
+}
+
+<form class="card search-row" @onsubmit="SearchAsync">
+    <label class="query">
+        Search
+        <input @bind="_query" @bind:event="oninput" placeholder="Title, job number, city, client" />
+    </label>
+    <label>
+        Industry
+        <select @bind="_industry">
+            <option value="">All</option>
+            @foreach (var industry in WorkIndustries.All)
+            {
+                <option value="@industry.Code">@industry.Name</option>
+            }
+        </select>
+    </label>
+    <label>
+        Status
+        <select @bind="_status">
+            <option value="">All</option>
+            @foreach (var status in JobStatuses.All)
+            {
+                <option value="@status">@JobStatuses.Label(status)</option>
+            }
+        </select>
+    </label>
+    <label>
+        Client
+        <select @bind="_clientId">
+            <option value="">All</option>
+            @foreach (var client in _clients)
+            {
+                <option value="@client.Id">@client.Name</option>
+            }
+        </select>
+    </label>
+    <button class="button" type="submit">Search</button>
+</form>
+
+@if (_jobs is null)
+{
+    <p class="muted">Loading jobs…</p>
+}
+else if (_jobs.Count == 0)
+{
+    <p class="empty">No jobs match this search.</p>
+}
+else
+{
+    <div class="card table-wrap">
+        <table class="table">
+            <thead>
+                <tr>
+                    <th>Industry</th>
+                    <th>Job title</th>
+                    <th>Client</th>
+                    <th>Open</th>
+                    <th>Location</th>
+                    <th>Rate</th>
+                    <th>Duration</th>
+                    <th>Education</th>
+                    <th>Clearance</th>
+                    <th>Experience</th>
+                    <th>Posted</th>
+                    <th>Job #</th>
+                    <th>Status</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var job in _jobs)
+                {
+                    <tr>
+                        <td>@IndustryName(job.Industry)</td>
+                        <td><a href="@($"/jobs/{job.Id}")">@job.Title</a></td>
+                        <td><a href="@($"/clients/{job.ClientId}")">@job.ClientName</a></td>
+                        <td>@job.Openings</td>
+                        <td>@Location(job)</td>
+                        <td>@job.Rate</td>
+                        <td>@job.Duration</td>
+                        <td>@job.Education</td>
+                        <td>@job.Clearance</td>
+                        <td>@job.Experience</td>
+                        <td>@Posted(job)</td>
+                        <td>@job.JobNumber</td>
+                        <td>@JobStatuses.Label(job.Status)</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}
+</div>
+
+@code {
+    private readonly CancellationTokenSource _lifetime = new();
+    private IReadOnlyList<ClientListItem> _clients = [];
+    private IReadOnlyList<JobDto>? _jobs;
+    private string? _error;
+    private string _query = "";
+    private string _industry = "";
+    private string _status = "";
+    private string _clientId = "";
+    private bool _loaded;
+
+    [SupplyParameterFromQuery(Name = "q")]
+    public string? Query { get; set; }
+
+    [SupplyParameterFromQuery(Name = "industry")]
+    public string? Industry { get; set; }
+
+    [SupplyParameterFromQuery(Name = "status")]
+    public string? Status { get; set; }
+
+    [SupplyParameterFromQuery(Name = "client")]
+    public string? Client { get; set; }
+
+    private string NewJobHref => string.IsNullOrWhiteSpace(_clientId) ? "/jobs/new" : $"/jobs/new?client={_clientId}";
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_loaded)
+            return;
+        _loaded = true;
+        _query = Query ?? "";
+        _industry = Industry ?? "";
+        _status = Status ?? "";
+        _clientId = Client ?? "";
+        try
+        {
+            _clients = await Api.GetClientsAsync(_lifetime.Token);
+        }
+        catch (ApiException ex)
+        {
+            _error = ex.Message;
+        }
+        await SearchAsync();
+    }
+
+    private async Task SearchAsync()
+    {
+        try
+        {
+            Guid? clientId = Guid.TryParse(_clientId, out var id) ? id : null;
+            _jobs = await Api.GetJobsAsync(
+                string.IsNullOrWhiteSpace(_query) ? null : _query,
+                string.IsNullOrWhiteSpace(_industry) ? null : _industry,
+                string.IsNullOrWhiteSpace(_status) ? null : _status,
+                clientId,
+                _lifetime.Token);
+            _error = null;
+        }
+        catch (ApiException ex)
+        {
+            _jobs = [];
+            _error = ex.Message;
+        }
+    }
+
+    private static string IndustryName(string code) =>
+        WorkIndustries.All.FirstOrDefault(item => item.Code == code)?.Name ?? code;
+
+    private static string Location(JobDto job)
+    {
+        var state = UsStates.All.FirstOrDefault(item => item.Code == job.State)?.Name ?? job.State;
+        if (string.IsNullOrWhiteSpace(job.City))
+            return state;
+        return string.IsNullOrWhiteSpace(state) ? job.City : $"{job.City}, {state}";
+    }
+
+    private static string Posted(JobDto job) =>
+        (job.PostedAt ?? job.CreatedAt).ToLocalTime().ToString("MMM d, yyyy");
+
+    public void Dispose() => _lifetime.Cancel();
+}

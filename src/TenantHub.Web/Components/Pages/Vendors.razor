@@ -1,0 +1,132 @@
+@page "/vendors"
+@attribute [Authorize(Roles = AppRoles.TenantUsers)]
+@inject TenantApiClient Api
+@inject NavigationManager Navigation
+@implements IDisposable
+
+<PageTitle>Vendors · TenantHub</PageTitle>
+
+<header class="page-header">
+    <div>
+        <h1>Vendors</h1>
+        <p class="lede">Each customer owns its vendors. A vendor has vendor admins, vendor managers, and recruiters.</p>
+    </div>
+    <button class="button" type="button" @onclick="StartCreate">New vendor</button>
+</header>
+
+@if (_error is not null)
+{
+    <p class="banner banner-error" role="alert">@_error</p>
+}
+
+@if (_editing)
+{
+    <form class="card form-grid" @onsubmit="SaveAsync">
+        <label>
+            Name
+            <input @bind="_name" maxlength="120" required />
+        </label>
+        <label class="inline-check">
+            <input type="checkbox" @bind="_isActive" />
+            Active
+        </label>
+        <div class="form-actions">
+            <button class="button" type="submit" disabled="@_busy">Save</button>
+            <button class="button button-quiet" type="button" @onclick="Cancel">Cancel</button>
+        </div>
+    </form>
+}
+
+@if (_vendors is null)
+{
+    <p class="muted">Loading vendors…</p>
+}
+else if (_vendors.Count == 0)
+{
+    <p class="empty">No vendors yet.</p>
+}
+else
+{
+    <div class="card table-wrap">
+        <table class="table">
+            <thead>
+                <tr>
+                    <th>Name</th>
+                    <th>Admins</th>
+                    <th>Managers</th>
+                    <th>Recruiters</th>
+                    <th>Status</th>
+                    <th>Created</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var vendor in _vendors)
+                {
+                    <tr>
+                        <td><a href="/vendors/@vendor.Id">@vendor.Name</a></td>
+                        <td>@vendor.AdminCount</td>
+                        <td>@vendor.ManagerCount</td>
+                        <td>@vendor.RecruiterCount</td>
+                        <td><span class="badge @(vendor.IsActive ? "badge-ok" : "badge-off")">@(vendor.IsActive ? "Active" : "Inactive")</span></td>
+                        <td>@vendor.CreatedAt.ToLocalTime().ToString("d")</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}
+
+@code {
+    private readonly CancellationTokenSource _lifetime = new();
+    private IReadOnlyList<VendorListItem>? _vendors;
+    private string? _error;
+    private bool _editing;
+    private bool _busy;
+    private string _name = "";
+    private bool _isActive = true;
+
+    protected override async Task OnInitializedAsync() => await LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            _vendors = await Api.GetVendorsAsync(_lifetime.Token);
+            _error = null;
+        }
+        catch (ApiException ex)
+        {
+            _error = ex.Message;
+        }
+    }
+
+    private void StartCreate()
+    {
+        _editing = true;
+        _name = "";
+        _isActive = true;
+        _error = null;
+    }
+
+    private void Cancel() => _editing = false;
+
+    private async Task SaveAsync()
+    {
+        _busy = true;
+        try
+        {
+            var created = await Api.CreateVendorAsync(new SaveVendorRequest(_name.Trim(), _isActive), _lifetime.Token);
+            Navigation.NavigateTo($"/vendors/{created.Id}");
+        }
+        catch (ApiException ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    public void Dispose() => _lifetime.Cancel();
+}

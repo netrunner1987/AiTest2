@@ -1,0 +1,27 @@
+﻿@page "/Error"
+@layout EmptyLayout
+@attribute [AllowAnonymous]
+@using System.Diagnostics
+
+<PageTitle>Error · TenantHub</PageTitle>
+
+<section class="auth-card">
+    <h1>Something went wrong</h1>
+    <p>The page could not be loaded. Try again, or return home.</p>
+    @if (ShowRequestId)
+    {
+        <p class="muted">Request ID: <code>@RequestId</code></p>
+    }
+    <a class="button" href="/">Back home</a>
+</section>
+
+@code {
+    [CascadingParameter]
+    private HttpContext? HttpContext { get; set; }
+
+    private string? RequestId { get; set; }
+    private bool ShowRequestId => !string.IsNullOrEmpty(RequestId);
+
+    protected override void OnInitialized() =>
+        RequestId = Activity.Current?.Id ?? HttpContext?.TraceIdentifier;
+}

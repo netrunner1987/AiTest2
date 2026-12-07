@@ -1,0 +1,144 @@
+<section class="contact-block">
+    @if (ShowEmails)
+    {
+    <div class="contact-head">
+        <h3>Email</h3>
+        <button class="button button-quiet" type="button" disabled="@Disabled" @onclick="AddEmail">Add email</button>
+    </div>
+    @if (Emails.Count == 0)
+    {
+        <p class="muted">No email addresses yet.</p>
+    }
+    @for (var index = 0; index < Emails.Count; index++)
+    {
+        var current = index;
+        <div class="form-row">
+            <label>
+                Type
+                <select @bind="Emails[current].EmailTypeLookupId" disabled="@Disabled">
+                    @foreach (var type in EmailTypes)
+                    {
+                        <option value="@type.LookupId">@type.DisplayName</option>
+                    }
+                </select>
+            </label>
+            <label>
+                Email address
+                <input @bind="Emails[current].EmailAddress" type="email" maxlength="200" disabled="@Disabled" />
+            </label>
+        </div>
+        <div class="form-actions">
+            <label class="inline-check">
+                <input type="checkbox" @bind="Emails[current].IsActive" disabled="@Disabled" />
+                Active
+            </label>
+            <button class="button button-quiet" type="button" disabled="@Disabled" @onclick="() => RemoveEmail(current)">Remove</button>
+        </div>
+    }
+    }
+
+    <div class="contact-head">
+        <h3>Phone</h3>
+        <button class="button button-quiet" type="button" disabled="@Disabled" @onclick="AddPhone">Add phone</button>
+    </div>
+    @if (Phones.Count == 0)
+    {
+        <p class="muted">No phone numbers yet.</p>
+    }
+    @for (var index = 0; index < Phones.Count; index++)
+    {
+        var current = index;
+        <div class="@(CompactPhones ? "address-scroll" : null)">
+            <div class="@(CompactPhones ? "phone-line" : "form-row form-row-4")">
+                <label>
+                    Type
+                    <select @bind="Phones[current].PhoneTypeLookupId" disabled="@Disabled">
+                        @foreach (var type in PhoneTypes)
+                        {
+                            <option value="@type.LookupId">@type.DisplayName</option>
+                        }
+                    </select>
+                </label>
+                <label>
+                    Area code
+                    <input @bind="Phones[current].AreaCode" maxlength="10" disabled="@Disabled" />
+                </label>
+                <label>
+                    Phone number
+                    <input @bind="Phones[current].PhoneNumber" maxlength="30" disabled="@Disabled" />
+                </label>
+                <label>
+                    Extension
+                    <input @bind="Phones[current].Extension" maxlength="20" disabled="@Disabled" />
+                </label>
+                @if (CompactPhones)
+                {
+                    <label class="inline-check">
+                        <input type="checkbox" @bind="Phones[current].IsActive" disabled="@Disabled" />
+                        Active
+                    </label>
+                    <button class="button button-danger" type="button" disabled="@Disabled" @onclick="() => RemovePhone(current)">Remove phone</button>
+                }
+            </div>
+        </div>
+        @if (!CompactPhones)
+        {
+            <div class="form-actions">
+                <label class="inline-check">
+                    <input type="checkbox" @bind="Phones[current].IsActive" disabled="@Disabled" />
+                    Active
+                </label>
+                <button class="button button-quiet" type="button" disabled="@Disabled" @onclick="() => RemovePhone(current)">Remove</button>
+            </div>
+        }
+    }
+</section>
+
+@code {
+    [Parameter]
+    public List<EmailDraft> Emails { get; set; } = [];
+
+    [Parameter]
+    public List<PhoneDraft> Phones { get; set; } = [];
+
+    [Parameter]
+    public IReadOnlyList<LookupItem> EmailTypes { get; set; } = [];
+
+    [Parameter]
+    public IReadOnlyList<LookupItem> PhoneTypes { get; set; } = [];
+
+    [Parameter]
+    public bool Disabled { get; set; }
+
+    [Parameter]
+    public bool ShowEmails { get; set; } = true;
+
+    [Parameter]
+    public bool CompactPhones { get; set; }
+
+    private void AddEmail() =>
+        Emails.Add(new EmailDraft
+        {
+            EmailTypeLookupId = EmailTypes.FirstOrDefault()?.LookupId ?? 0,
+            IsActive = true
+        });
+
+    private void AddPhone() =>
+        Phones.Add(new PhoneDraft
+        {
+            PhoneTypeLookupId = PhoneTypes.FirstOrDefault()?.LookupId ?? 0,
+            IsActive = true
+        });
+
+    private void RemoveEmail(int index)
+    {
+        if (index >= 0 && index < Emails.Count)
+            Emails.RemoveAt(index);
+    }
+
+    private void RemovePhone(int index)
+    {
+        if (index >= 0 && index < Phones.Count)
+            Phones.RemoveAt(index);
+    }
+}

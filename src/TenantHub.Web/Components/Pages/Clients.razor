@@ -1,0 +1,243 @@
+@page "/clients"
+@attribute [Authorize(Roles = AppRoles.TenantUsers)]
+@inject TenantApiClient Api
+@inject NavigationManager Navigation
+@implements IDisposable
+
+<PageTitle>Clients · TenantHub</PageTitle>
+
+<header class="page-header">
+    <div>
+        <h1>Clients</h1>
+        <p class="lede">Each customer owns its clients. A client holds jobs and the contacts assigned to those jobs.</p>
+    </div>
+    <button class="button" type="button" @onclick="StartCreate">New client</button>
+</header>
+
+@if (_error is not null && !_editing)
+{
+    <p class="banner banner-error" role="alert">@_error</p>
+}
+
+@if (_editing)
+{
+    <div class="modal-backdrop" @onclick="Cancel" @onkeydown="OnModalKey">
+        <form class="card modal form-grid" role="dialog" aria-modal="true" aria-labelledby="new-client-title" @onsubmit="SaveAsync" @onclick:stopPropagation="true">
+            <h2 id="new-client-title">New client</h2>
+            @if (_error is not null)
+            {
+                <p class="banner banner-error" role="alert">@_error</p>
+            }
+            <div class="client-name-row">
+                <label>
+                    Name
+                    <input @bind="_name" maxlength="120" required autofocus />
+                </label>
+                <label class="inline-check">
+                    <input type="checkbox" @bind="_isActive" />
+                    Active
+                </label>
+            </div>
+            <div class="address-scroll">
+                <div class="address-row">
+                    <label>
+                        Address 1
+                        <input @bind="_address1" maxlength="160" autocomplete="address-line1" />
+                    </label>
+                    <label>
+                        Address 2
+                        <input @bind="_address2" maxlength="160" autocomplete="address-line2" />
+                    </label>
+                    <label>
+                        City
+                        <input @bind="_city" @bind:after="SyncFormCity" list="new-client-cities" maxlength="80" autocomplete="off" />
+                        <datalist id="new-client-cities">
+                            @foreach (var city in PostalLookup.CityNames(_places))
+                            {
+                                <option value="@city"></option>
+                            }
+                        </datalist>
+                    </label>
+                    <label>
+                        State
+                        <select @bind="_state" autocomplete="address-level1">
+                            <option value="">—</option>
+                            @foreach (var state in StatesFor(_state))
+                            {
+                                <option value="@state.Code">@state.Code — @state.Name</option>
+                            }
+                        </select>
+                    </label>
+                    <label>
+                        Postal
+                        <input @bind="_postal" @bind:event="oninput" @bind:after="ApplyFormPostal" maxlength="20" autocomplete="postal-code" />
+                    </label>
+                    <label>
+                        Country
+                        <select @bind="_country" @bind:after="ApplyFormPostal" autocomplete="country">
+                            @foreach (var country in CountriesFor(_country))
+                            {
+                                <option value="@country.Code">@country.Code — @country.Name</option>
+                            }
+                        </select>
+                    </label>
+                    <label>
+                        County
+                        <input @bind="_county" maxlength="80" />
+                    </label>
+                </div>
+            </div>
+            <div class="form-actions">
+                <button class="button" type="submit" disabled="@_busy">Save</button>
+                <button class="button button-quiet" type="button" @onclick="Cancel">Cancel</button>
+            </div>
+        </form>
+    </div>
+}
+
+@if (_clients is null)
+{
+    <p class="muted">Loading clients…</p>
+}
+else if (_clients.Count == 0)
+{
+    <p class="empty">No clients yet.</p>
+}
+else
+{
+    <div class="card table-wrap">
+        <table class="table">
+            <thead>
+                <tr>
+                    <th>Name</th>
+                    <th>Jobs</th>
+                    <th>Contacts</th>
+                    <th>Status</th>
+                    <th>Created</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var client in _clients)
+                {
+                    <tr>
+                        <td><a href="/clients/@client.Id">@client.Name</a></td>
+                        <td>@client.JobCount</td>
+                        <td>@client.ContactCount</td>
+                        <td><span class="badge @(client.Status == ClientStatuses.Active ? "badge-ok" : "badge-off")">@client.Status</span></td>
+                        <td>@client.CreatedAt.ToLocalTime().ToString("d")</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}
+
+@code {
+    private readonly CancellationTokenSource _lifetime = new();
+    private IReadOnlyList<ClientListItem>? _clients;
+    private string? _error;
+    private bool _editing;
+    private bool _busy;
+    private string _name = "";
+    private bool _isActive = true;
+    private string _address1 = "";
+    private string _address2 = "";
+    private string _city = "";
+    private string _state = "";
+    private string _postal = "";
+    private string _country = Countries.DefaultCode;
+    private string _county = "";
+    private IReadOnlyList<PostalPlace> _places = [];
+
+    protected override async Task OnInitializedAsync() => await LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            _clients = await Api.GetClientsAsync(_lifetime.Token);
+            _error = null;
+        }
+        catch (ApiException ex)
+        {
+            _error = ex.Message;
+        }
+    }
+
+    private void StartCreate()
+    {
+        _editing = true;
+        _name = "";
+        _isActive = true;
+        _address1 = "";
+        _address2 = "";
+        _city = "";
+        _state = "";
+        _postal = "";
+        _country = Countries.DefaultCode;
+        _county = "";
+        _places = [];
+        _error = null;
+    }
+
+    private void Cancel()
+    {
+        if (_busy)
+            return;
+        _editing = false;
+    }
+
+    private void OnModalKey(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape")
+            Cancel();
+    }
+
+    private async Task SaveAsync()
+    {
+        _busy = true;
+        try
+        {
+            var created = await Api.CreateClientAsync(ClientRequest(), _lifetime.Token);
+            Navigation.NavigateTo($"/clients/{created.Id}");
+        }
+        catch (ApiException ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private SaveClientRequest ClientRequest() => new(
+        _name.Trim(),
+        _isActive,
+        _address1.Trim(),
+        _address2.Trim(),
+        _city.Trim(),
+        _state.Trim(),
+        _postal.Trim(),
+        string.IsNullOrWhiteSpace(_country) ? Countries.DefaultCode : _country.Trim(),
+        _county.Trim());
+
+    private static IEnumerable<StateCode> StatesFor(string selected) =>
+        string.IsNullOrWhiteSpace(selected)
+        || UsStates.All.Any(state => state.Code.Equals(selected, StringComparison.OrdinalIgnoreCase))
+            ? UsStates.All
+            : new[] { new StateCode(selected, selected) }.Concat(UsStates.All);
+
+    private static IEnumerable<Country> CountriesFor(string selected) =>
+        string.IsNullOrWhiteSpace(selected)
+        || Countries.All.Any(country => country.Code.Equals(selected, StringComparison.OrdinalIgnoreCase))
+            ? Countries.All
+            : new[] { new Country(selected, selected) }.Concat(Countries.All);
+
+    private void ApplyFormPostal() =>
+        PostalLookup.Apply(_country, _postal, ref _city, ref _state, ref _county, out _places, fill: true);
+
+    private void SyncFormCity() => PostalLookup.SyncCity(_places, _city, ref _state, ref _county);
+
+    public void Dispose() => _lifetime.Cancel();
+}

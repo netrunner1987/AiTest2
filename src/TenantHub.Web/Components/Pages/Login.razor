@@ -1,0 +1,89 @@
+@page "/login"
+@layout EmptyLayout
+@attribute [AllowAnonymous]
+@inject IHostEnvironment Host
+@inject NavigationManager Navigation
+
+<PageTitle>Sign in · TenantHub</PageTitle>
+
+<div class="auth-frame">
+    <aside class="auth-aside">
+        <p class="brand-lockup"><span class="brand-mark" aria-hidden="true"></span>TenantHub</p>
+        <h2>A calmer way to run every tenant.</h2>
+        <p>Platform admins manage tenants. Tenant admins manage the contacts inside one tenant.</p>
+    </aside>
+    <section class="auth-card">
+        <p class="eyebrow">Welcome back</p>
+        <h1>Sign in</h1>
+
+    @if (_message is not null)
+    {
+        <p class="banner banner-error" role="alert">@_message</p>
+    }
+
+    <form method="post" action="/account/login" class="form-grid">
+        <AntiforgeryToken />
+        <input type="hidden" name="returnUrl" value="@ReturnUrl" />
+        <label>
+            Email
+            <input name="email" type="email" autocomplete="username" required maxlength="200" />
+        </label>
+        <label>
+            Password
+            <input name="password" type="password" autocomplete="current-password" required maxlength="200" />
+        </label>
+        <button class="button" type="submit">Sign in</button>
+    </form>
+
+    @if (Host.IsDevelopment())
+    {
+        <h2>Development accounts</h2>
+        <p class="muted">Password for every account: <code>ChangeMe!2026</code></p>
+        <table class="table">
+            <thead>
+                <tr><th>Role</th><th>Email</th></tr>
+            </thead>
+            <tbody>
+                <tr><td>Platform admin</td><td>admin@@tenanthub.local</td></tr>
+                <tr><td>Acme tenant admin</td><td>ada@@acme.local</td></tr>
+                <tr><td>Acme member</td><td>mia@@acme.local</td></tr>
+                <tr><td>Northwind tenant admin</td><td>noah@@northwind.local</td></tr>
+            </tbody>
+        </table>
+    }
+    </section>
+</div>
+
+@code {
+    [SupplyParameterFromQuery(Name = "error")]
+    public string? Error { get; set; }
+
+    [SupplyParameterFromQuery]
+    public string? ReturnUrl { get; set; }
+
+    [CascadingParameter]
+    private Task<AuthenticationState>? AuthenticationState { get; set; }
+
+    private string? _message;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _message = Error switch
+        {
+            "invalid" => "Email or password is incorrect.",
+            "blocked" => "This account or tenant cannot sign in.",
+            "unavailable" => "The API is not running. Start TenantHub.Api and try again.",
+            _ => null
+        };
+
+        if (AuthenticationState is null)
+            return;
+
+        var state = await AuthenticationState;
+        if (state.User.Identity?.IsAuthenticated != true)
+            return;
+
+        var destination = state.User.IsInRole(AppRoles.PlatformAdmin) ? "/platform/tenants" : "/home";
+        Navigation.NavigateTo(destination, replace: true);
+    }
+}

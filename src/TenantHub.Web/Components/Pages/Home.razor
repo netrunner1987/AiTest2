@@ -1,0 +1,81 @@
+﻿@page "/"
+@page "/home"
+@attribute [Authorize]
+@inject TenantApiClient Api
+@inject NavigationManager Navigation
+@implements IDisposable
+
+<PageTitle>Home · TenantHub</PageTitle>
+
+@if (_error is not null)
+{
+    <p class="banner banner-error" role="alert">@_error</p>
+}
+else if (_dashboard is null)
+{
+    <p class="muted">Loading workspace…</p>
+}
+else
+{
+    <header class="page-header">
+        <div>
+            <p class="eyebrow">@_dashboard.TenantSlug</p>
+            <h1>@_dashboard.TenantName</h1>
+            <p class="lede">This customer owns its clients, vendors, and notes.</p>
+        </div>
+    </header>
+    <section class="stats">
+        <article class="card">
+            <p class="eyebrow">Clients</p>
+            <p class="stat">@_dashboard.ClientCount</p>
+        </article>
+        <article class="card">
+            <p class="eyebrow">Vendors</p>
+            <p class="stat">@_dashboard.VendorCount</p>
+        </article>
+        <article class="card">
+            <p class="eyebrow">Notes</p>
+            <p class="stat">@_dashboard.NoteCount</p>
+        </article>
+        @if (_dashboard.UserCount is int users)
+        {
+            <article class="card">
+                <p class="eyebrow">Contacts</p>
+                <p class="stat">@users</p>
+            </article>
+        }
+    </section>
+}
+
+@code {
+    private readonly CancellationTokenSource _lifetime = new();
+    private DashboardDto? _dashboard;
+    private string? _error;
+
+    [CascadingParameter]
+    private Task<AuthenticationState>? AuthenticationState { get; set; }
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (AuthenticationState is null)
+            return;
+
+        var state = await AuthenticationState;
+        if (state.User.IsInRole(AppRoles.PlatformAdmin))
+        {
+            Navigation.NavigateTo("/platform/tenants", replace: true);
+            return;
+        }
+
+        try
+        {
+            _dashboard = await Api.GetDashboardAsync(_lifetime.Token);
+        }
+        catch (ApiException ex)
+        {
+            _error = ex.Message;
+        }
+    }
+
+    public void Dispose() => _lifetime.Cancel();
+}

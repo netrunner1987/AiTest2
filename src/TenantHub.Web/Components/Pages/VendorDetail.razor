@@ -1,0 +1,168 @@
+@page "/vendors/{VendorId:guid}"
+@attribute [Authorize(Roles = AppRoles.TenantUsers)]
+@inject TenantApiClient Api
+@inject NavigationManager Navigation
+@implements IDisposable
+
+<PageTitle>@(_detail?.Name ?? "Vendor") · TenantHub</PageTitle>
+
+@if (_error is not null)
+{
+    <p class="banner banner-error" role="alert">@_error</p>
+}
+
+@if (_detail is null)
+{
+    <p class="muted">Loading vendor…</p>
+}
+else
+{
+    <header class="page-header">
+        <div>
+            <p class="eyebrow"><a href="/vendors">Vendors</a></p>
+            <h1>@_detail.Name</h1>
+            <p class="lede">Vendor admins, vendor managers, and recruiters stay with this vendor.</p>
+        </div>
+        <button class="button button-danger" type="button" @onclick="DeleteVendorAsync">
+            @(_pendingDelete ? "Confirm delete" : "Delete vendor")
+        </button>
+    </header>
+
+    <form class="card form-grid" @onsubmit="SaveVendorAsync">
+        <label>
+            Name
+            <input @bind="_name" maxlength="120" required />
+        </label>
+        <label class="inline-check">
+            <input type="checkbox" @bind="_isActive" />
+            Active
+        </label>
+        <div class="form-actions">
+            <button class="button" type="submit" disabled="@_busy">Save vendor</button>
+        </div>
+    </form>
+
+    <OrganizationPeople Heading="Vendor admins"
+                        AddLabel="New vendor admin"
+                        EmptyText="No vendor admins yet."
+                        People="_detail.Admins"
+                        OnSave="save => SaveStaffAsync(VendorStaffRoles.VendorAdmin, save)"
+                        OnDelete="DeleteStaffAsync" />
+
+    <OrganizationPeople Heading="Vendor managers"
+                        AddLabel="New vendor manager"
+                        EmptyText="No vendor managers yet."
+                        People="_detail.Managers"
+                        OnSave="save => SaveStaffAsync(VendorStaffRoles.VendorManager, save)"
+                        OnDelete="DeleteStaffAsync" />
+
+    <OrganizationPeople Heading="Recruiters"
+                        AddLabel="New recruiter"
+                        EmptyText="No recruiters yet."
+                        People="_detail.Recruiters"
+                        OnSave="save => SaveStaffAsync(VendorStaffRoles.Recruiter, save)"
+                        OnDelete="DeleteStaffAsync" />
+}
+
+@code {
+    private readonly CancellationTokenSource _lifetime = new();
+    private global::TenantHub.Contracts.VendorDetail? _detail;
+    private Guid _loadedId;
+    private string? _error;
+    private bool _busy;
+    private string _name = "";
+    private bool _isActive = true;
+    private bool _pendingDelete;
+
+    [Parameter]
+    public Guid VendorId { get; set; }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_loadedId == VendorId && _detail is not null)
+            return;
+        _loadedId = VendorId;
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            _detail = await Api.GetVendorAsync(VendorId, _lifetime.Token);
+            _name = _detail.Name;
+            _isActive = _detail.IsActive;
+            _error = null;
+        }
+        catch (ApiException ex)
+        {
+            _detail = null;
+            _error = ex.Message;
+        }
+    }
+
+    private async Task SaveVendorAsync()
+    {
+        _busy = true;
+        try
+        {
+            _detail = await Api.UpdateVendorAsync(VendorId, new SaveVendorRequest(_name.Trim(), _isActive), _lifetime.Token);
+            _name = _detail.Name;
+            _isActive = _detail.IsActive;
+            _error = null;
+        }
+        catch (ApiException ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task DeleteVendorAsync()
+    {
+        if (!_pendingDelete)
+        {
+            _pendingDelete = true;
+            return;
+        }
+
+        _busy = true;
+        try
+        {
+            await Api.DeleteVendorAsync(VendorId, _lifetime.Token);
+            Navigation.NavigateTo("/vendors");
+        }
+        catch (ApiException ex)
+        {
+            _error = ex.Message;
+            _busy = false;
+        }
+    }
+
+    private async Task SaveStaffAsync(string role, (Guid? Id, SaveOrganizationPersonRequest Request) save)
+    {
+        if (save.Id is Guid id)
+            await Api.UpdateVendorStaffAsync(id, save.Request, _lifetime.Token);
+        else
+        {
+            var person = save.Request;
+            await Api.CreateVendorStaffAsync(
+                VendorId,
+                new SaveVendorStaffRequest(role, person.FirstName, person.LastName, person.Email, person.Phone, person.Title, person.IsActive),
+                _lifetime.Token);
+        }
+
+        await LoadAsync();
+    }
+
+    private async Task DeleteStaffAsync(Guid id)
+    {
+        await Api.DeleteVendorStaffAsync(id, _lifetime.Token);
+        await LoadAsync();
+    }
+
+    public void Dispose() => _lifetime.Cancel();
+}

@@ -1,0 +1,351 @@
+@page "/jobs/board"
+@page "/jobs/board/{JobId:guid}"
+@attribute [Authorize(Roles = AppRoles.TenantUsers)]
+@inject TenantApiClient Api
+@inject NavigationManager Navigation
+@implements IDisposable
+
+<PageTitle>Job board · TenantHub</PageTitle>
+
+<div class="job-board">
+    <header class="page-header">
+        <div>
+            <p class="eyebrow"><a href="/jobs">Jobs</a></p>
+            <h1>Job board</h1>
+            <p class="lede">A reading layout. The narrow column picks a job. The wide column groups its data.</p>
+        </div>
+        <a class="button button-quiet" href="/jobs">Table view</a>
+    </header>
+
+    @if (_error is not null)
+    {
+        <p class="banner banner-error" role="alert">@_error</p>
+    }
+    else if (_jobs is null)
+    {
+        <p class="muted">Loading jobs…</p>
+    }
+    else if (_jobs.Count == 0)
+    {
+        <p class="empty">No jobs yet.</p>
+    }
+    else
+    {
+        <div class="board-split">
+            <aside class="board-rail card">
+                <label>
+                    Find
+                    <input @bind="_query" @bind:event="oninput" placeholder="Title, client, number" />
+                </label>
+                @foreach (var group in Groups)
+                {
+                    <h2 class="board-client">@group.Key</h2>
+                    @foreach (var job in group)
+                    {
+                        <button type="button" class="board-pick @(job.Id == _selected?.Id ? "is-selected" : null)" @onclick="() => Select(job)">
+                            <strong>@job.Title</strong>
+                            <span>@RailMeta(job)</span>
+                        </button>
+                    }
+                }
+                @if (!Groups.Any())
+                {
+                    <p class="muted">No jobs match.</p>
+                }
+            </aside>
+
+            @if (_selected is null)
+            {
+                <p class="empty">Choose a job.</p>
+            }
+            else
+            {
+                var job = _selected;
+                <div class="board-sheet">
+                    <header class="board-hero card">
+                        <div>
+                            <p class="eyebrow">
+                                @if (!string.IsNullOrWhiteSpace(job.JobNumber))
+                                {
+                                    <span>@job.JobNumber</span>
+                                }
+                                <a href="@($"/clients/{job.ClientId}")">@job.ClientName</a>
+                            </p>
+                            <h1>@job.Title</h1>
+                            @if (!string.IsNullOrWhiteSpace(job.ClientJobTitle) && job.ClientJobTitle != job.Title)
+                            {
+                                <p class="lede">@job.ClientJobTitle</p>
+                            }
+                        </div>
+                        <div class="board-hero-side">
+                            <span class="pill @Tone(job.Status)">@JobStatuses.Label(job.Status)</span>
+                            @if (!string.IsNullOrWhiteSpace(job.JobType))
+                            {
+                                <span class="pill">@job.JobType</span>
+                            }
+                            <a class="button button-quiet" href="@($"/jobs/{job.Id}")">Edit</a>
+                        </div>
+                    </header>
+
+                    @if (Pay(job) is { Count: > 0 } pay)
+                    {
+                        <section class="card">
+                            <h2>Pay</h2>
+                            <dl class="board-facts">@FactList(pay)</dl>
+                        </section>
+                    }
+
+                    <div class="board-pair">
+                        <section class="card">
+                            <h2>Opening</h2>
+                            <dl class="board-facts">@FactList(Opening(job))</dl>
+                        </section>
+                        <section class="card">
+                            <h2>Requirements</h2>
+                            <dl class="board-facts">@FactList(Requirements(job))</dl>
+                        </section>
+                    </div>
+
+                    <div class="board-pair">
+                        <section class="card">
+                            <h2>Place</h2>
+                            <dl class="board-facts">@FactList(Place(job))</dl>
+                        </section>
+                        <section class="card">
+                            <h2>People</h2>
+                            <dl class="board-facts">@FactList(People(job))</dl>
+                        </section>
+                    </div>
+
+                    <section class="card">
+                        <h2>Checks</h2>
+                        @if (Checks(job) is { Count: > 0 } checks)
+                        {
+                            <ul class="board-chips">
+                                @foreach (var check in checks)
+                                {
+                                    <li>@check</li>
+                                }
+                            </ul>
+                        }
+                        else
+                        {
+                            <p class="muted">None of the screening flags are checked.</p>
+                        }
+                    </section>
+
+                    @if (job.Skills is { Count: > 0 } added)
+                    {
+                        <section class="card">
+                            <h2>Skills</h2>
+                            <ul class="board-chips board-skills">
+                                @foreach (var skill in added)
+                                {
+                                    <li>@skill</li>
+                                }
+                            </ul>
+                        </section>
+                    }
+
+                    @if (!string.IsNullOrWhiteSpace(job.Description))
+                    {
+                        <section class="card">
+                            <h2>Description</h2>
+                            <div class="board-copy">@job.Description</div>
+                            @if (JobSkillCodes.FromDescription(job.Description) is { Count: > 0 } skills)
+                            {
+                                <h2 class="board-subhead">Skill codes</h2>
+                                <ul class="board-chips board-skills">
+                                    @foreach (var skill in skills)
+                                    {
+                                        <li>@skill</li>
+                                    }
+                                </ul>
+                            }
+                        </section>
+                    }
+
+                    @if (Other(job) is { Count: > 0 } other)
+                    {
+                        <section class="card">
+                            <h2>Also on file</h2>
+                            <dl class="board-facts">@FactList(other)</dl>
+                        </section>
+                    }
+                </div>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    private readonly CancellationTokenSource _lifetime = new();
+    private IReadOnlyList<JobDto>? _jobs;
+    private JobDto? _selected;
+    private string? _error;
+    private string _query = "";
+    private bool _loaded;
+
+    [Parameter]
+    public Guid? JobId { get; set; }
+
+    private IEnumerable<IGrouping<string, JobDto>> Groups =>
+        (_jobs ?? [])
+            .Where(Matches)
+            .GroupBy(job => string.IsNullOrWhiteSpace(job.ClientName) ? "Client" : job.ClientName)
+            .OrderBy(group => group.Key, StringComparer.OrdinalIgnoreCase);
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (!_loaded)
+        {
+            _loaded = true;
+            try
+            {
+                _jobs = await Api.GetJobsAsync(null, null, null, null, _lifetime.Token);
+            }
+            catch (ApiException ex)
+            {
+                _error = ex.Message;
+                _jobs = [];
+            }
+        }
+
+        _selected = JobId is Guid id
+            ? _jobs?.FirstOrDefault(job => job.Id == id)
+            : _jobs?.FirstOrDefault();
+    }
+
+    private bool Matches(JobDto job)
+    {
+        if (string.IsNullOrWhiteSpace(_query))
+            return true;
+        var term = _query.Trim();
+        return job.Title.Contains(term, StringComparison.OrdinalIgnoreCase)
+            || job.ClientName.Contains(term, StringComparison.OrdinalIgnoreCase)
+            || job.JobNumber.Contains(term, StringComparison.OrdinalIgnoreCase)
+            || job.City.Contains(term, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private void Select(JobDto job) => Navigation.NavigateTo($"/jobs/board/{job.Id}");
+
+    private static string RailMeta(JobDto job)
+    {
+        var bits = new List<string>();
+        if (!string.IsNullOrWhiteSpace(job.JobNumber))
+            bits.Add(job.JobNumber);
+        bits.Add(JobStatuses.Label(job.Status));
+        if (!string.IsNullOrWhiteSpace(job.City) || !string.IsNullOrWhiteSpace(job.State))
+            bits.Add(string.Join(", ", new[] { job.City, job.State }.Where(part => !string.IsNullOrWhiteSpace(part))));
+        return string.Join(" · ", bits);
+    }
+
+    private static string Tone(string status) => status switch
+    {
+        JobStatuses.Open => "status-open",
+        JobStatuses.OnHold => "status-hold",
+        JobStatuses.Filled => "status-filled",
+        JobStatuses.Closed => "status-closed",
+        _ => ""
+    };
+
+    private RenderFragment FactList(IReadOnlyList<(string Label, string Value)> facts) => builder =>
+    {
+        var sequence = 0;
+        foreach (var fact in facts)
+        {
+            builder.OpenElement(sequence++, "div");
+            builder.OpenElement(sequence++, "dt");
+            builder.AddContent(sequence++, fact.Label);
+            builder.CloseElement();
+            builder.OpenElement(sequence++, "dd");
+            builder.AddContent(sequence++, fact.Value);
+            builder.CloseElement();
+            builder.CloseElement();
+        }
+    };
+
+    private static List<(string Label, string Value)> Keep(params (string Label, string? Value)[] items) =>
+        items.Where(item => !string.IsNullOrWhiteSpace(item.Value))
+            .Select(item => (item.Label, item.Value!.Trim()))
+            .ToList();
+
+    private static List<(string Label, string Value)> Pay(JobDto job) => Keep(
+        ("Rate", job.Rate),
+        ("Default pay", job.DefaultPay),
+        ("Pay 2", job.Pay2),
+        ("Max pay rate", job.MaxPay),
+        ("Markup", job.Markup));
+
+    private static List<(string Label, string Value)> Opening(JobDto job) => Keep(
+        ("Req number", job.ReqNumber),
+        ("Create date", job.CreateDate),
+        ("Open date", job.PostedAt?.ToString("yyyy-MM-dd")),
+        ("Starting quantity", job.Openings.ToString()),
+        ("Remaining quantity", job.RemainingQuantity.ToString()),
+        ("Sublimit", job.Sublimit.ToString()),
+        ("Duration", job.Duration));
+
+    private static List<(string Label, string Value)> Requirements(JobDto job) => Keep(
+        ("Education", job.Education),
+        ("Major", job.Major),
+        ("Experience", job.Experience),
+        ("Clearance", job.Clearance),
+        ("Position", job.Positions),
+        ("Industry", Name(job.Industry, WorkIndustries.All)),
+        ("Client industry", Name(job.ClientIndustry, ClientIndustries.All)));
+
+    private static List<(string Label, string Value)> Place(JobDto job) => Keep(
+        ("City", job.City),
+        ("State", job.State),
+        ("Location code", job.LocationCode));
+
+    private static List<(string Label, string Value)> People(JobDto job)
+    {
+        var contacts = string.Join(", ", job.Contacts.Select(contact => $"{contact.FirstName} {contact.LastName}".Trim()));
+        var report = job.Contacts.FirstOrDefault(contact => contact.ContactId == job.ReportToContactId);
+        var reportName = report is null ? Detail(job, "Report to") : $"{report.FirstName} {report.LastName}".Trim();
+        return Keep(("Job contact", contacts), ("Report to", reportName));
+    }
+
+    private static List<string> Checks(JobDto job)
+    {
+        var checks = new List<string>();
+        if (job.UsPerson) checks.Add("US person");
+        if (job.UsCitizen) checks.Add("US citizen");
+        if (job.BackgroundCheck) checks.Add("Background check");
+        if (job.DrugScreen) checks.Add("Drug screen");
+        if (job.OtExempt) checks.Add("OT exempt");
+        if (job.NonBenefitted) checks.Add("Non-benefitted");
+        if (job.TempOrPerm) checks.Add("Perm");
+        if (job.PostToWeb) checks.Add("Post to web");
+        return checks;
+    }
+
+    private static List<(string Label, string Value)> Other(JobDto job) =>
+        (job.Details ?? [])
+            .Where(item => !string.IsNullOrWhiteSpace(item.Value) && !Shown.Contains(item.Label))
+            .Select(item => (item.Label, item.Value.Trim()))
+            .ToList();
+
+    private static string Name(string code, IReadOnlyList<LabeledCode> catalog)
+    {
+        if (string.IsNullOrWhiteSpace(code))
+            return "";
+        return catalog.FirstOrDefault(item => item.Code.Equals(code, StringComparison.OrdinalIgnoreCase))?.Name ?? code;
+    }
+
+    private static string Detail(JobDto job, string label) =>
+        job.Details?.FirstOrDefault(item => item.Label == label)?.Value ?? "";
+
+    private static readonly HashSet<string> Shown = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Client job title", "Job id", "Req", "Create date", "Open date", "Quantity", "Pay rate", "Pay rate 2",
+        "Position", "Report to", "Report-to contact id", "Max pay rate", "Markup", "Client category", "Industry code",
+        "Major", "Location code", "US person", "US citizen", "Background check", "Drug screen", "OT exempt",
+        "Non-benefitted", "Temp or perm", "Job type", "Post to web", "Degree", "Location", "Contact", "Contact id",
+        "CR job title"
+    };
+
+    public void Dispose() => _lifetime.Dispose();
+}

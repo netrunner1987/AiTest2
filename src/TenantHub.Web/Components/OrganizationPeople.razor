@@ -1,0 +1,425 @@
+<section>
+    <header class="page-header">
+        <div>
+            <h2>@Heading</h2>
+        </div>
+        <button class="button" type="button" @onclick="StartCreate">@AddLabel</button>
+    </header>
+
+    @if (_error is not null)
+    {
+        <p class="banner banner-error" role="alert">@_error</p>
+    }
+
+    @if (_editing)
+    {
+        <form class="card form-grid" @onsubmit="SaveAsync">
+            @if (NameParts)
+            {
+                <div class="address-scroll">
+                    <div class="person-name-row">
+                        <label>
+                            Prefix
+                            <select @bind="_prefixId">
+                                <option value="">—</option>
+                                @foreach (var item in PrefixChoices)
+                                {
+                                    <option value="@item.LookupId">@item.DisplayName</option>
+                                }
+                            </select>
+                        </label>
+                        <label>
+                            First name
+                            <input @bind="_firstName" maxlength="80" required />
+                        </label>
+                        <label>
+                            Middle name
+                            <input @bind="_middleName" maxlength="80" />
+                        </label>
+                        <label>
+                            Last name
+                            <input @bind="_lastName" maxlength="80" required />
+                        </label>
+                        <label>
+                            Suffix
+                            <select @bind="_suffixId">
+                                <option value="">—</option>
+                                @foreach (var item in SuffixChoices)
+                                {
+                                    <option value="@item.LookupId">@item.DisplayName</option>
+                                }
+                            </select>
+                        </label>
+                        <label>
+                            Family name
+                            <input @bind="_familyName" maxlength="80" />
+                        </label>
+                        <label>
+                            Nickname
+                            <input @bind="_nickname" maxlength="80" />
+                        </label>
+                    </div>
+                </div>
+            }
+            else
+            {
+                <label>
+                    First name
+                    <input @bind="_firstName" maxlength="80" required />
+                </label>
+                <label>
+                    Last name
+                    <input @bind="_lastName" maxlength="80" required />
+                </label>
+            }
+            <label>
+                Title
+                <input @bind="_title" maxlength="80" />
+            </label>
+            <label>
+                Email
+                <input @bind="_email" maxlength="200" type="email" />
+            </label>
+            @if (MultiplePhones)
+            {
+                <ContactEditor Emails="_unusedEmails" Phones="_phones" PhoneTypes="PhoneTypes" Disabled="@_busy" ShowEmails="false" CompactPhones="true" />
+            }
+            else
+            {
+                <label>
+                    Phone
+                    <input @bind="_phone" maxlength="40" />
+                </label>
+            }
+            <label class="inline-check">
+                <input type="checkbox" @bind="_isActive" />
+                Active
+            </label>
+            <div class="form-actions">
+                <button class="button" type="submit" disabled="@_busy">Save</button>
+                <button class="button button-quiet" type="button" @onclick="Cancel">Cancel</button>
+            </div>
+        </form>
+    }
+
+    @if (People.Count == 0)
+    {
+        <p class="empty">@EmptyText</p>
+    }
+    else
+    {
+        <ul class="stack">
+            @foreach (var person in People)
+            {
+                <li class="card">
+                    <h3>
+                        @PersonNames.Format(person)
+                        @if (SelectedId == person.Id)
+                        {
+                            <span class="badge badge-ok">Selected</span>
+                        }
+                    </h3>
+                    <p class="muted">
+                        @(string.IsNullOrWhiteSpace(person.Title) ? "No title" : person.Title)
+                        · @(person.IsActive ? "Active" : "Inactive")
+                    </p>
+                    @if (!string.IsNullOrWhiteSpace(person.Email) || !string.IsNullOrWhiteSpace(PhoneText(person)))
+                    {
+                        <p>@JoinContact(person)</p>
+                    }
+                    <div class="form-actions">
+                        <button class="button button-quiet" type="button" @onclick="() => StartEdit(person)">Edit</button>
+                        <button class="button button-danger" type="button" @onclick="() => DeleteAsync(person)">
+                            @(_pendingDelete == person.Id ? "Confirm delete" : "Delete")
+                        </button>
+                    </div>
+                </li>
+            }
+        </ul>
+    }
+</section>
+
+@code {
+    private string? _error;
+    private bool _editing;
+    private bool _busy;
+    private Guid? _editingId;
+    private Guid? _pendingDelete;
+    private string _prefixId = "";
+    private string _prefixName = "";
+    private string _firstName = "";
+    private string _middleName = "";
+    private string _lastName = "";
+    private string _suffixId = "";
+    private string _suffixName = "";
+    private string _familyName = "";
+    private string _nickname = "";
+    private string _title = "";
+    private string _email = "";
+    private string _phone = "";
+    private bool _isActive = true;
+    private List<PhoneDraft> _phones = [];
+    private readonly List<EmailDraft> _unusedEmails = [];
+
+    [Parameter, EditorRequired]
+    public string Heading { get; set; } = "";
+
+    [Parameter, EditorRequired]
+    public string AddLabel { get; set; } = "";
+
+    [Parameter, EditorRequired]
+    public string EmptyText { get; set; } = "";
+
+    [Parameter]
+    public bool NameParts { get; set; }
+
+    [Parameter]
+    public bool MultiplePhones { get; set; }
+
+    [Parameter]
+    public IReadOnlyList<LookupItem> PhoneTypes { get; set; } = [];
+
+    [Parameter]
+    public IReadOnlyList<LookupItem> Prefixes { get; set; } = [];
+
+    [Parameter]
+    public IReadOnlyList<LookupItem> Suffixes { get; set; } = [];
+
+    [Parameter, EditorRequired]
+    public IReadOnlyList<OrganizationPersonDto> People { get; set; } = [];
+
+    [Parameter]
+    public Guid? SelectedId { get; set; }
+
+    private IEnumerable<LookupItem> PrefixChoices => Choices(Prefixes, _prefixId, _prefixName);
+
+    private IEnumerable<LookupItem> SuffixChoices => Choices(Suffixes, _suffixId, _suffixName);
+
+    [Parameter, EditorRequired]
+    public EventCallback<(Guid? Id, SaveOrganizationPersonRequest Request)> OnSave { get; set; }
+
+    [Parameter, EditorRequired]
+    public EventCallback<Guid> OnDelete { get; set; }
+
+    private static string JoinContact(OrganizationPersonDto person) =>
+        string.Join(" · ", new[] { person.Email, PhoneText(person) }.Where(value => !string.IsNullOrWhiteSpace(value)));
+
+    private static string PhoneText(OrganizationPersonDto person)
+    {
+        if (person.Phones is not { Count: > 0 })
+            return person.Phone;
+
+        var shown = person.Phones.Where(phone => phone.IsActive).ToList();
+        if (shown.Count == 0)
+            shown = person.Phones.ToList();
+
+        return string.Join(", ", shown.Select(phone =>
+        {
+            var number = $"{phone.AreaCode} {phone.PhoneNumber}".Trim();
+            if (!string.IsNullOrWhiteSpace(phone.Extension))
+                number = $"{number} x{phone.Extension.Trim()}";
+            return string.IsNullOrWhiteSpace(phone.PhoneTypeName) ? number : $"{phone.PhoneTypeName} {number}";
+        }));
+    }
+
+    private static IEnumerable<LookupItem> Choices(IReadOnlyList<LookupItem> items, string selectedId, string selectedName)
+    {
+        foreach (var item in items)
+            yield return item;
+
+        if (int.TryParse(selectedId, out var id) && items.All(item => item.LookupId != id))
+            yield return new LookupItem(id, "", "", string.IsNullOrWhiteSpace(selectedName) ? selectedId : selectedName);
+    }
+
+    private static int? ParseLookup(string value) =>
+        int.TryParse(value, out var id) && id > 0 ? id : null;
+
+    private void ClearName()
+    {
+        _prefixId = "";
+        _prefixName = "";
+        _firstName = "";
+        _middleName = "";
+        _lastName = "";
+        _suffixId = "";
+        _suffixName = "";
+        _familyName = "";
+        _nickname = "";
+    }
+
+    private void StartCreate()
+    {
+        _editing = true;
+        _editingId = null;
+        ClearName();
+        _title = "";
+        _email = "";
+        _phone = "";
+        _phones = MultiplePhones ? DefaultPhones() : [];
+        _isActive = true;
+        _error = null;
+    }
+
+    private void StartEdit(OrganizationPersonDto person)
+    {
+        _editing = true;
+        _editingId = person.Id;
+        _prefixId = person.PrefixLookupId?.ToString() ?? "";
+        _prefixName = person.Prefix;
+        _firstName = person.FirstName;
+        _middleName = person.MiddleName;
+        _lastName = person.LastName;
+        _suffixId = person.SuffixLookupId?.ToString() ?? "";
+        _suffixName = person.Suffix;
+        _familyName = person.FamilyName;
+        _nickname = person.Nickname;
+        _title = person.Title;
+        _email = person.Email;
+        _phone = person.Phone;
+        _phones = MultiplePhones ? PhonesFor(person) : [];
+        _isActive = person.IsActive;
+        _error = null;
+    }
+
+    private void Cancel()
+    {
+        _editing = false;
+        _editingId = null;
+        _error = null;
+    }
+
+    private async Task SaveAsync()
+    {
+        _busy = true;
+        try
+        {
+            var request = new SaveOrganizationPersonRequest(
+                _firstName.Trim(),
+                _lastName.Trim(),
+                string.IsNullOrWhiteSpace(_email) ? null : _email.Trim(),
+                MultiplePhones || string.IsNullOrWhiteSpace(_phone) ? null : _phone.Trim(),
+                string.IsNullOrWhiteSpace(_title) ? null : _title.Trim(),
+                _isActive,
+                NameParts ? ParseLookup(_prefixId) : null,
+                NameParts ? _middleName.Trim() : null,
+                NameParts ? ParseLookup(_suffixId) : null,
+                NameParts ? _nickname.Trim() : null,
+                NameParts ? _familyName.Trim() : null,
+                MultiplePhones ? ContactDrafts.PhoneInputs(_phones) : null);
+            await OnSave.InvokeAsync((_editingId, request));
+            _editing = false;
+            _editingId = null;
+            _error = null;
+        }
+        catch (ApiException ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task DeleteAsync(OrganizationPersonDto person)
+    {
+        if (_pendingDelete != person.Id)
+        {
+            _pendingDelete = person.Id;
+            return;
+        }
+
+        _busy = true;
+        try
+        {
+            await OnDelete.InvokeAsync(person.Id);
+            _pendingDelete = null;
+            _error = null;
+        }
+        catch (ApiException ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private List<PhoneDraft> DefaultPhones() =>
+    [
+        new() { PhoneTypeLookupId = PhoneTypeId("DESK"), IsActive = true },
+        new() { PhoneTypeLookupId = PhoneTypeId("MOBILE"), IsActive = true }
+    ];
+
+    private int PhoneTypeId(string code) =>
+        PhoneTypes.FirstOrDefault(item => item.Code.Equals(code, StringComparison.OrdinalIgnoreCase))?.LookupId
+        ?? PhoneTypes.FirstOrDefault()?.LookupId
+        ?? 0;
+
+    private List<PhoneDraft> PhonesFor(OrganizationPersonDto person)
+    {
+        if (person.Phones is { Count: > 0 })
+            return ContactDrafts.FromPhones(person.Phones);
+        if (!string.IsNullOrWhiteSpace(person.Phone))
+            return [LegacyPhone(person.Phone)];
+        return DefaultPhones();
+    }
+
+    private PhoneDraft LegacyPhone(string phone)
+    {
+        var text = phone.Trim();
+        var extension = "";
+        var marker = text.LastIndexOf(" x", StringComparison.OrdinalIgnoreCase);
+        var markerLength = 2;
+        if (marker < 0)
+        {
+            marker = text.LastIndexOf(" ext", StringComparison.OrdinalIgnoreCase);
+            markerLength = 4;
+        }
+
+        if (marker > 0)
+        {
+            extension = text[(marker + markerLength)..].Trim();
+            text = text[..marker].Trim();
+        }
+
+        var digits = new string(text.Where(char.IsDigit).ToArray());
+        string area;
+        string number;
+        if (digits.Length >= 10)
+        {
+            var start = digits.Length == 11 && digits[0] == '1' ? 1 : 0;
+            area = digits.Substring(start, 3);
+            number = digits[(start + 3)..];
+        }
+        else if (digits.Length > 3)
+        {
+            area = digits[..3];
+            number = digits[3..];
+        }
+        else
+        {
+            area = digits.Length > 0 ? digits : "-";
+            number = text.Length == 0 ? area : text;
+        }
+
+        if (area.Length > 10)
+            area = area[..10];
+        if (number.Length > 30)
+            number = number[..30];
+        if (number.Length == 0)
+            number = area;
+        if (extension.Length > 20)
+            extension = extension[..20];
+
+        return new PhoneDraft
+        {
+            PhoneTypeLookupId = PhoneTypeId("DESK"),
+            AreaCode = area,
+            PhoneNumber = number,
+            Extension = extension,
+            IsActive = true
+        };
+    }
+}

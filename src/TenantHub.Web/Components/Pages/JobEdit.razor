@@ -1,0 +1,732 @@
+@page "/jobs/new"
+@page "/jobs/{JobId:guid}"
+@attribute [Authorize(Roles = AppRoles.TenantUsers)]
+@inject TenantApiClient Api
+@inject NavigationManager Navigation
+@implements IDisposable
+
+<PageTitle>@(_title.Length == 0 ? "New job" : _title) · TenantHub</PageTitle>
+
+<div class="job-page">
+@if (_notice is not null)
+{
+    <p class="banner banner-ok" role="status">@_notice</p>
+}
+
+@if (_error is not null)
+{
+    <p class="banner banner-error" role="alert">@_error</p>
+}
+
+<header class="page-header">
+    <div>
+        <p class="eyebrow"><a href="/jobs">Jobs</a></p>
+        <h1>@(JobId is null ? "New job" : "Edit job")</h1>
+    </div>
+    @if (JobId is not null)
+    {
+        <button class="button button-danger" type="button" @onclick="DeleteAsync">
+            @(_pendingDelete ? "Confirm delete" : "Delete job")
+        </button>
+    }
+</header>
+
+@if (_loading)
+{
+    <p class="muted">Loading job…</p>
+}
+else
+{
+    <form class="job-sheet" @onsubmit="SaveAsync">
+        <aside class="job-rail">
+            <section class="card job-card">
+                <h2>Order</h2>
+                <label>
+                    Status
+                    <select class="@StatusTone(_status)" @bind="_status">
+                        @foreach (var status in JobStatuses.All)
+                        {
+                            <option class="@StatusTone(status)" value="@status">@JobStatuses.Label(status)</option>
+                        }
+                    </select>
+                </label>
+                <label>
+                    Job type
+                    <select @bind="_jobType">
+                        <option value="">—</option>
+                        @foreach (var type in JobTypes.All)
+                        {
+                            <option value="@type">@type</option>
+                        }
+                    </select>
+                </label>
+                <div class="job-rail-pair">
+                    <label>
+                        Job ID
+                        <input @bind="_jobNumber" maxlength="20" />
+                    </label>
+                    <label>
+                        Req number
+                        <input @bind="_reqNumber" maxlength="40" />
+                    </label>
+                </div>
+                <label>
+                    Create date
+                    <input @bind="_createDate" type="date" />
+                </label>
+                <label>
+                    Open date
+                    <input @bind="_posted" type="date" />
+                </label>
+            </section>
+            <section class="card job-card">
+                <h2>People</h2>
+                <label>
+                    Client
+                    @if (JobId is null)
+                    {
+                        <select @bind="_clientId" @bind:after="LoadContactsAsync" required>
+                            <option value="">Select a client</option>
+                            @foreach (var client in _clients)
+                            {
+                                <option value="@client.Id">@client.Name</option>
+                            }
+                        </select>
+                    }
+                    else
+                    {
+                        <input value="@_clientName" readonly />
+                    }
+                </label>
+                <label>
+                    Job contact
+                    <select @bind="_jobContact">
+                        <option value="">—</option>
+                        @foreach (var contact in _contacts)
+                        {
+                            <option value="@contact.Id">@PersonNames.Format(contact)</option>
+                        }
+                    </select>
+                </label>
+                <label>
+                    Report to
+                    <select @bind="_reportTo">
+                        <option value="">—</option>
+                        @foreach (var contact in _contacts)
+                        {
+                            <option value="@contact.Id">@PersonNames.Format(contact)</option>
+                        }
+                    </select>
+                </label>
+            </section>
+            <section class="card job-card">
+                <h2>Place</h2>
+                <label>
+                    City
+                    <input @bind="_city" maxlength="80" />
+                </label>
+                <label>
+                    State
+                    <select @bind="_state">
+                        <option value="">—</option>
+                        @foreach (var state in UsStates.All)
+                        {
+                            <option value="@state.Code">@state.Code — @state.Name</option>
+                        }
+                    </select>
+                </label>
+                <label>
+                    Location code
+                    <input @bind="_locationCode" maxlength="40" />
+                </label>
+                <div class="job-rail-pair">
+                    <label>
+                        Industry
+                        <select @bind="_industry">
+                            <option value="">—</option>
+                            @foreach (var industry in WorkIndustries.All)
+                            {
+                                <option value="@industry.Code">@industry.Name</option>
+                            }
+                        </select>
+                    </label>
+                    <label>
+                        Client industry
+                        <select @bind="_clientIndustry">
+                            <option value="">—</option>
+                            @foreach (var industry in ClientIndustries.All)
+                            {
+                                <option value="@industry.Code">@industry.Name</option>
+                            }
+                        </select>
+                    </label>
+                </div>
+                <label>
+                    Position
+                    <select @bind="_position">
+                        <option value="">—</option>
+                        @foreach (var position in JobPositions.All)
+                        {
+                            <option value="@position">@position</option>
+                        }
+                    </select>
+                </label>
+            </section>
+            <section class="card job-card">
+                <h2>Checks</h2>
+                <div class="job-checks">
+                    <label class="inline-check">
+                        <input type="checkbox" @bind="_usPerson" />
+                        US person
+                    </label>
+                    <label class="inline-check">
+                        <input type="checkbox" @bind="_usCitizen" />
+                        US citizen
+                    </label>
+                    <label class="inline-check">
+                        <input type="checkbox" @bind="_backgroundCheck" />
+                        Background check
+                    </label>
+                    <label class="inline-check">
+                        <input type="checkbox" @bind="_drugScreen" />
+                        Drug screen
+                    </label>
+                    <label class="inline-check">
+                        <input type="checkbox" @bind="_otExempt" />
+                        OT exempt
+                    </label>
+                    <label class="inline-check">
+                        <input type="checkbox" @bind="_nonBenefitted" />
+                        Non-benefitted
+                    </label>
+                    <label class="inline-check">
+                        <input type="checkbox" @bind="_tempOrPerm" />
+                        Temp or perm
+                    </label>
+                    <label class="inline-check">
+                        <input type="checkbox" @bind="_postToWeb" />
+                        Post to web
+                    </label>
+                </div>
+            </section>
+        </aside>
+        <div class="job-main">
+            <section class="card job-card job-role">
+                <div class="job-card-head">
+                    <h2>Role</h2>
+                    <button class="button" type="submit" disabled="@_busy">Save job</button>
+                </div>
+                <div class="job-role-grid">
+                    <label>
+                        Job title
+                        <input class="job-title-input" @bind="_title" maxlength="160" required />
+                    </label>
+                    <label>
+                        Client job title
+                        <input @bind="_clientJobTitle" maxlength="160" />
+                    </label>
+                </div>
+            </section>
+            <div class="job-main-pair">
+                <section class="card job-card">
+                    <h2>Pay</h2>
+                    <div class="job-field-grid">
+                        <label>
+                            Default pay
+                            <input @bind="_defaultPay" maxlength="40" />
+                        </label>
+                        <label>
+                            Pay 2
+                            <input @bind="_pay2" maxlength="40" />
+                        </label>
+                        <label>
+                            Max pay rate
+                            <input @bind="_maxPay" maxlength="40" />
+                        </label>
+                        <label>
+                            Markup
+                            <input @bind="_markup" maxlength="40" />
+                        </label>
+                        <label class="span-2">
+                            Rate
+                            <input @bind="_rate" maxlength="80" placeholder="Up to $92.36 DOE" />
+                        </label>
+                    </div>
+                </section>
+                <section class="card job-card">
+                    <h2>Opening</h2>
+                    <div class="job-field-grid">
+                        <label>
+                            Starting quantity
+                            <input @bind="_openings" type="number" min="0" max="999" />
+                        </label>
+                        <label>
+                            Remaining quantity
+                            <input @bind="_remaining" type="number" min="0" max="999" />
+                        </label>
+                        <label>
+                            Sublimit
+                            <input @bind="_sublimit" type="number" min="0" max="999" />
+                        </label>
+                        <label>
+                            Duration
+                            <input @bind="_duration" maxlength="40" placeholder="4 months" />
+                        </label>
+                    </div>
+                </section>
+            </div>
+            <section class="card job-card">
+                <h2>Requirements</h2>
+                <div class="job-field-grid job-field-grid-4">
+                    <label>
+                        Education
+                        <select @bind="_education">
+                            <option value="">—</option>
+                            @foreach (var education in JobEducation.All)
+                            {
+                                <option value="@education">@education</option>
+                            }
+                        </select>
+                    </label>
+                    <label>
+                        Major
+                        <input @bind="_major" maxlength="80" />
+                    </label>
+                    <label>
+                        Experience
+                        <input @bind="_experience" maxlength="40" placeholder="12+ years" />
+                    </label>
+                    <label>
+                        Clearance
+                        <select @bind="_clearance">
+                            <option value="">—</option>
+                            @foreach (var clearance in JobClearances.All)
+                            {
+                                <option value="@clearance">@clearance</option>
+                            }
+                        </select>
+                    </label>
+                </div>
+            </section>
+            <section class="card job-card">
+                <h2>Skills</h2>
+                <div class="skill-add">
+                    <label>
+                        Skill
+                        <select @bind="_skillPick">
+                            <option value="">—</option>
+                            @foreach (var skill in SkillChoices)
+                            {
+                                <option value="@skill">@skill</option>
+                            }
+                        </select>
+                    </label>
+                    <button class="button button-quiet" type="button" @onclick="AddSkill">Add</button>
+                </div>
+                @if (_skills.Count > 0)
+                {
+                    <ul class="skill-picks">
+                        @foreach (var skill in _skills)
+                        {
+                            <li>
+                                <span>@skill</span>
+                                <button class="skill-remove" type="button" @onclick="() => RemoveSkill(skill)">Remove</button>
+                            </li>
+                        }
+                    </ul>
+                }
+            </section>
+            <section class="card job-card">
+                <h2>Posting</h2>
+                <label>
+                    Job description
+                    <textarea class="job-description" @bind="_description" maxlength="16000" rows="@DescriptionRows"></textarea>
+                </label>
+                @if (SkillCodes.Count > 0)
+                {
+                    <div>
+                        <h3 class="job-subhead">Skill codes</h3>
+                        <ul class="board-chips board-skills">
+                            @foreach (var skill in SkillCodes)
+                            {
+                                <li>@skill</li>
+                            }
+                        </ul>
+                    </div>
+                }
+            </section>
+            @if (_details.Any(ShowDetail))
+            {
+                <section class="card job-card">
+                    <h2>Also on file</h2>
+                    <dl class="job-facts">
+                        @foreach (var item in _details.Where(ShowDetail))
+                        {
+                            <div>
+                                <dt>@item.Label</dt>
+                                <dd>@item.Value</dd>
+                            </div>
+                        }
+                    </dl>
+                </section>
+            }
+            <div class="form-actions">
+                <button class="button" type="submit" disabled="@_busy">Save job</button>
+                <a class="button button-quiet" href="/jobs">Back to jobs</a>
+            </div>
+        </div>
+    </form>
+}
+</div>
+
+@code {
+    private readonly CancellationTokenSource _lifetime = new();
+    private IReadOnlyList<ClientListItem> _clients = [];
+    private IReadOnlyList<OrganizationPersonDto> _contacts = [];
+    private string _jobContact = "";
+    private bool _loading = true;
+    private bool _busy;
+    private bool _pendingDelete;
+    private string? _error;
+    private string? _notice;
+    private string _clientId = "";
+    private string _clientName = "";
+    private string _title = "";
+    private string _clientJobTitle = "";
+    private string _jobNumber = "";
+    private string _reqNumber = "";
+    private DateOnly? _createDate;
+    private int _remaining = 1;
+    private int _sublimit;
+    private string _reportTo = "";
+    private string _position = "";
+    private string _clientIndustry = "";
+    private string _defaultPay = "";
+    private string _pay2 = "";
+    private string _maxPay = "";
+    private string _markup = "";
+    private string _status = JobStatuses.Open;
+    private string _jobType = "";
+    private string _industry = "";
+    private int _openings = 1;
+    private string _city = "";
+    private string _state = "";
+    private string _locationCode = "";
+    private bool _usPerson;
+    private bool _usCitizen;
+    private bool _backgroundCheck;
+    private bool _drugScreen;
+    private bool _otExempt;
+    private bool _nonBenefitted;
+    private bool _tempOrPerm;
+    private bool _postToWeb;
+    private readonly List<string> _skills = [];
+    private string _skillPick = "";
+    private string _rate = "";
+    private string _duration = "";
+    private string _education = "";
+    private string _major = "";
+    private string _experience = "";
+    private string _clearance = "";
+    private DateOnly? _posted;
+    private string _description = "";
+    private IReadOnlyList<JobDetailItem> _details = [];
+
+    private IReadOnlyList<string> SkillCodes => JobSkillCodes.FromDescription(_description);
+
+    private IEnumerable<string> SkillChoices => JobSkills.All.Where(skill =>
+        !_skills.Contains(skill, StringComparer.OrdinalIgnoreCase)
+        && !SkillCodes.Contains(skill, StringComparer.OrdinalIgnoreCase));
+
+    private int DescriptionRows
+    {
+        get
+        {
+            if (string.IsNullOrEmpty(_description))
+                return 8;
+            var lines = 1;
+            foreach (var character in _description)
+            {
+                if (character == '\n')
+                    lines++;
+            }
+            return Math.Clamp(lines + 1, 8, 240);
+        }
+    }
+
+    [Parameter]
+    public Guid? JobId { get; set; }
+
+    [SupplyParameterFromQuery(Name = "client")]
+    public string? ClientQuery { get; set; }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        _loading = true;
+        _error = null;
+        try
+        {
+            _clients = await Api.GetClientsAsync(_lifetime.Token);
+            if (JobId is Guid id)
+            {
+                var job = await Api.GetJobAsync(id, _lifetime.Token);
+                CopyJob(job);
+                await LoadContactsAsync();
+                _jobContact = job.Contacts.FirstOrDefault()?.ContactId.ToString() ?? "";
+            }
+            else
+            {
+                _details = [];
+                _clientJobTitle = "";
+                _reqNumber = "";
+                _createDate = null;
+                _remaining = 1;
+                _sublimit = 0;
+                _jobContact = "";
+                _reportTo = "";
+                _position = "";
+                _clientIndustry = "";
+                _defaultPay = "";
+                _pay2 = "";
+                _maxPay = "";
+                _markup = "";
+                _locationCode = "";
+                _usPerson = false;
+                _usCitizen = false;
+                _backgroundCheck = false;
+                _drugScreen = false;
+                _otExempt = false;
+                _nonBenefitted = false;
+                _tempOrPerm = false;
+                _postToWeb = false;
+                _jobType = "";
+                _skills.Clear();
+                _skillPick = "";
+                _major = "";
+                _posted = DateOnly.FromDateTime(DateTime.UtcNow);
+                if (!string.IsNullOrWhiteSpace(ClientQuery))
+                    _clientId = ClientQuery;
+                await LoadContactsAsync();
+            }
+        }
+        catch (ApiException ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private void CopyJob(JobDto job)
+    {
+        _clientId = job.ClientId.ToString();
+        _clientName = job.ClientName;
+        _title = job.Title;
+        _clientJobTitle = job.ClientJobTitle;
+        _jobNumber = job.JobNumber;
+        _reqNumber = job.ReqNumber;
+        _createDate = ParseDate(job.CreateDate);
+        _remaining = job.RemainingQuantity;
+        _sublimit = job.Sublimit;
+        _reportTo = job.ReportToContactId?.ToString() ?? "";
+        _position = job.Positions.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault() ?? "";
+        _clientIndustry = job.ClientIndustry;
+        _defaultPay = job.DefaultPay;
+        _pay2 = job.Pay2;
+        _maxPay = job.MaxPay;
+        _markup = job.Markup;
+        _status = job.Status;
+        _industry = job.Industry;
+        _openings = job.Openings;
+        _city = job.City;
+        _state = job.State;
+        _locationCode = job.LocationCode;
+        _usPerson = job.UsPerson;
+        _usCitizen = job.UsCitizen;
+        _backgroundCheck = job.BackgroundCheck;
+        _drugScreen = job.DrugScreen;
+        _otExempt = job.OtExempt;
+        _nonBenefitted = job.NonBenefitted;
+        _tempOrPerm = job.TempOrPerm;
+        _postToWeb = job.PostToWeb;
+        _jobType = job.JobType;
+        _skills.Clear();
+        _skills.AddRange(job.Skills ?? []);
+        _skillPick = "";
+        _rate = job.Rate;
+        _duration = job.Duration;
+        _education = job.Education;
+        _major = job.Major;
+        _experience = job.Experience;
+        _clearance = job.Clearance;
+        _posted = DateOnly.FromDateTime((job.PostedAt ?? job.CreatedAt).UtcDateTime);
+        _description = job.Description;
+        _details = job.Details ?? [];
+    }
+
+    private async Task LoadContactsAsync()
+    {
+        _contacts = [];
+        if (!Guid.TryParse(_clientId, out var clientId))
+        {
+            _jobContact = "";
+            _reportTo = "";
+            return;
+        }
+        try
+        {
+            var client = await Api.GetClientAsync(clientId, _lifetime.Token);
+            _clientName = client.Name;
+            _contacts = client.Contacts;
+            if (_contacts.All(contact => contact.Id.ToString() != _jobContact))
+                _jobContact = "";
+            if (_contacts.All(contact => contact.Id.ToString() != _reportTo))
+                _reportTo = "";
+            _error = null;
+        }
+        catch (ApiException ex)
+        {
+            _error = ex.Message;
+        }
+    }
+
+    private SaveJobRequest Request()
+    {
+        DateTimeOffset? posted = _posted is DateOnly day
+            ? new DateTimeOffset(day.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc))
+            : null;
+        return new(
+            _title.Trim(),
+            string.IsNullOrWhiteSpace(_description) ? null : _description.Trim(),
+            _status,
+            string.IsNullOrWhiteSpace(_industry) ? null : _industry,
+            string.IsNullOrWhiteSpace(_city) ? null : _city.Trim(),
+            string.IsNullOrWhiteSpace(_state) ? null : _state,
+            string.IsNullOrWhiteSpace(_rate) ? null : _rate.Trim(),
+            string.IsNullOrWhiteSpace(_jobNumber) ? null : _jobNumber.Trim(),
+            string.IsNullOrWhiteSpace(_clearance) ? null : _clearance,
+            string.IsNullOrWhiteSpace(_duration) ? null : _duration.Trim(),
+            _openings,
+            string.IsNullOrWhiteSpace(_education) ? null : _education,
+            string.IsNullOrWhiteSpace(_experience) ? null : _experience.Trim(),
+            posted,
+            _clientJobTitle.Trim(),
+            _reqNumber.Trim(),
+            _createDate?.ToString("yyyy-MM-dd") ?? "",
+            _remaining,
+            _defaultPay.Trim(),
+            _pay2.Trim(),
+            _sublimit,
+            Guid.TryParse(_reportTo, out var reportTo) ? reportTo : Guid.Empty,
+            _position,
+            _maxPay.Trim(),
+            _markup.Trim(),
+            _clientIndustry,
+            _major.Trim(),
+            _locationCode.Trim(),
+            _usPerson,
+            _usCitizen,
+            _backgroundCheck,
+            _drugScreen,
+            _otExempt,
+            _nonBenefitted,
+            _tempOrPerm,
+            _jobType.Trim(),
+            _postToWeb,
+            _skills);
+    }
+
+    private void AddSkill()
+    {
+        var match = JobSkills.All.FirstOrDefault(skill => skill.Equals(_skillPick, StringComparison.OrdinalIgnoreCase));
+        if (match is null || _skills.Contains(match, StringComparer.OrdinalIgnoreCase))
+            return;
+        _skills.Add(match);
+        _skillPick = "";
+    }
+
+    private void RemoveSkill(string skill) => _skills.Remove(skill);
+
+    private static string StatusTone(string status) => status switch
+    {
+        JobStatuses.Open => "status-open",
+        JobStatuses.OnHold => "status-hold",
+        JobStatuses.Filled => "status-filled",
+        JobStatuses.Closed => "status-closed",
+        _ => ""
+    };
+
+    private static bool ShowDetail(JobDetailItem item) => item.Label is not (
+        "Client job title" or "Job id" or "Req" or "Create date" or "Open date" or "Quantity" or "Pay rate" or "Pay rate 2"
+        or "Position" or "Report to" or "Report-to contact id" or "Max pay rate" or "Markup"
+        or "Client category" or "Industry code" or "Major" or "Location code"
+        or "US person" or "US citizen" or "Background check" or "Drug screen"
+        or "OT exempt" or "Non-benefitted" or "Temp or perm" or "Job type" or "Post to web");
+
+    private static DateOnly? ParseDate(string? value) =>
+        DateOnly.TryParse(value, out var date) ? date : null;
+
+    private async Task SaveAsync()
+    {
+        if (!Guid.TryParse(_clientId, out var clientId))
+        {
+            _error = "Choose a client.";
+            return;
+        }
+
+        _busy = true;
+        _notice = null;
+        try
+        {
+            JobDto saved;
+            if (JobId is Guid id)
+                saved = await Api.UpdateJobAsync(id, Request(), _lifetime.Token);
+            else
+                saved = await Api.CreateJobAsync(clientId, Request(), _lifetime.Token);
+
+            var contactIds = Guid.TryParse(_jobContact, out var jobContact) && jobContact != Guid.Empty
+                ? new List<Guid> { jobContact }
+                : [];
+            await Api.AssignJobContactsAsync(saved.Id, new AssignJobContactsRequest(contactIds), _lifetime.Token);
+            _error = null;
+            _notice = "Job saved.";
+            if (JobId is null)
+                Navigation.NavigateTo($"/jobs/{saved.Id}");
+        }
+        catch (ApiException ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task DeleteAsync()
+    {
+        if (JobId is not Guid id)
+            return;
+        if (!_pendingDelete)
+        {
+            _pendingDelete = true;
+            return;
+        }
+
+        _busy = true;
+        try
+        {
+            await Api.DeleteJobAsync(id, _lifetime.Token);
+            Navigation.NavigateTo("/jobs");
+        }
+        catch (ApiException ex)
+        {
+            _error = ex.Message;
+            _busy = false;
+        }
+    }
+
+    public void Dispose() => _lifetime.Cancel();
+}

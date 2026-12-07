@@ -1,0 +1,43 @@
+@using System.Security.Cryptography
+@using Microsoft.AspNetCore.DataProtection
+@using TenantHub.Web.Controllers
+@implements IDisposable
+@inject PersistentComponentState PersistentState
+@inject IHttpContextAccessor HttpContextAccessor
+@inject IDataProtectionProvider DataProtection
+@inject ApiTokenStore TokenStore
+
+@code {
+    private const string PersistenceKey = "th-api-token";
+    private PersistingComponentStateSubscription _subscription;
+
+    protected override void OnInitialized()
+    {
+        if (PersistentState.TryTakeFromJson<string>(PersistenceKey, out var token))
+        {
+            TokenStore.Token = token;
+            return;
+        }
+
+        var http = HttpContextAccessor.HttpContext;
+        if (http?.Request.Cookies.TryGetValue(AccountController.TokenCookie, out var protectedToken) == true)
+        {
+            try
+            {
+                TokenStore.Token = DataProtection.CreateProtector(AccountController.TokenPurpose).Unprotect(protectedToken);
+            }
+            catch (CryptographicException)
+            {
+                TokenStore.Token = null;
+            }
+        }
+
+        _subscription = PersistentState.RegisterOnPersisting(() =>
+        {
+            PersistentState.PersistAsJson(PersistenceKey, TokenStore.Token);
+            return Task.CompletedTask;
+        });
+    }
+
+    public void Dispose() => _subscription.Dispose();
+}

@@ -1,0 +1,76 @@
+@page "/platform/tenants"
+@attribute [Authorize(Roles = AppRoles.PlatformAdmin)]
+@inject TenantApiClient Api
+@implements IDisposable
+
+<PageTitle>Customers · TenantHub</PageTitle>
+
+<header class="page-header">
+    <div>
+        <h1>Customers</h1>
+        <p class="lede">Create a customer and its first customer admin. Suspending a customer blocks every sign-in for that customer.</p>
+    </div>
+    <a class="button" href="/platform/tenants/new">New customer</a>
+</header>
+
+@if (_error is not null)
+{
+    <p class="banner banner-error" role="alert">@_error</p>
+}
+
+@if (_tenants is null)
+{
+    <p class="muted">Loading customers…</p>
+}
+else if (_tenants.Count == 0)
+{
+    <p class="empty">No customers yet.</p>
+}
+else
+{
+    <div class="card table-wrap">
+        <table class="table">
+            <thead>
+                <tr>
+                    <th>Name</th>
+                    <th>Slug</th>
+                    <th>Contacts</th>
+                    <th>Status</th>
+                    <th>Created</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var tenant in _tenants)
+                {
+                    <tr>
+                        <td><a href="/platform/tenants/@tenant.Id">@tenant.Name</a></td>
+                        <td><code>@tenant.Slug</code></td>
+                        <td>@tenant.UserCount</td>
+                        <td><span class="badge @(tenant.IsActive ? "badge-ok" : "badge-off")">@(tenant.IsActive ? "Active" : "Suspended")</span></td>
+                        <td>@tenant.CreatedAt.ToLocalTime().ToString("d")</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}
+
+@code {
+    private readonly CancellationTokenSource _lifetime = new();
+    private IReadOnlyList<TenantListItem>? _tenants;
+    private string? _error;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            _tenants = await Api.GetTenantsAsync(_lifetime.Token);
+        }
+        catch (ApiException ex)
+        {
+            _error = ex.Message;
+        }
+    }
+
+    public void Dispose() => _lifetime.Cancel();
+}

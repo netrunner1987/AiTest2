@@ -1,0 +1,186 @@
+@page "/notes"
+@attribute [Authorize(Roles = AppRoles.TenantUsers)]
+@using System.Security.Claims
+@inject TenantApiClient Api
+@implements IDisposable
+
+<PageTitle>Notes · TenantHub</PageTitle>
+
+<header class="page-header">
+    <div>
+        <h1>Notes</h1>
+        <p class="lede">Notes stay inside this tenant. Another tenant cannot read them.</p>
+    </div>
+    <button class="button" type="button" @onclick="StartCreate">New note</button>
+</header>
+
+@if (_error is not null)
+{
+    <p class="banner banner-error" role="alert">@_error</p>
+}
+
+@if (_editing)
+{
+    <form class="card form-grid" @onsubmit="SaveAsync">
+        <label>
+            Title
+            <input @bind="_title" maxlength="120" required />
+        </label>
+        <label>
+            Body
+            <textarea @bind="_body" maxlength="8000" rows="6" required></textarea>
+        </label>
+        <div class="form-actions">
+            <button class="button" type="submit" disabled="@_busy">Save</button>
+            <button class="button button-quiet" type="button" @onclick="Cancel">Cancel</button>
+        </div>
+    </form>
+}
+
+@if (_notes is null)
+{
+    <p class="muted">Loading notes…</p>
+}
+else if (_notes.Count == 0)
+{
+    <p class="empty">No notes yet.</p>
+}
+else
+{
+    <ul class="stack">
+        @foreach (var note in _notes)
+        {
+            <li class="card">
+                <h2>@note.Title</h2>
+                <p class="muted">@note.AuthorName · @note.UpdatedAt.ToLocalTime().ToString("g")</p>
+                <p class="note-body">@note.Body</p>
+                @if (CanChange(note))
+                {
+                    <div class="form-actions">
+                        <button class="button button-quiet" type="button" @onclick="() => StartEdit(note)">Edit</button>
+                        <button class="button button-danger" type="button" @onclick="() => DeleteAsync(note)">
+                            @(_pendingDelete == note.Id ? "Confirm delete" : "Delete")
+                        </button>
+                    </div>
+                }
+            </li>
+        }
+    </ul>
+}
+
+@code {
+    private readonly CancellationTokenSource _lifetime = new();
+    private IReadOnlyList<NoteDto>? _notes;
+    private string? _error;
+    private bool _editing;
+    private bool _busy;
+    private Guid? _editingId;
+    private Guid? _pendingDelete;
+    private string _title = "";
+    private string _body = "";
+    private Guid _userId;
+    private bool _isAdmin;
+
+    [CascadingParameter]
+    private Task<AuthenticationState>? AuthenticationState { get; set; }
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (AuthenticationState is null)
+            return;
+
+        var state = await AuthenticationState;
+        _ = Guid.TryParse(state.User.FindFirst(ClaimTypes.NameIdentifier)?.Value, out _userId);
+        _isAdmin = state.User.IsInRole(AppRoles.TenantAdmin);
+        await LoadAsync();
+    }
+
+    private bool CanChange(NoteDto note) => _isAdmin || note.AuthorId == _userId;
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            _notes = await Api.GetNotesAsync(_lifetime.Token);
+            _error = null;
+        }
+        catch (ApiException ex)
+        {
+            _error = ex.Message;
+        }
+    }
+
+    private void StartCreate()
+    {
+        _editing = true;
+        _editingId = null;
+        _title = "";
+        _body = "";
+        _error = null;
+    }
+
+    private void StartEdit(NoteDto note)
+    {
+        _editing = true;
+        _editingId = note.Id;
+        _title = note.Title;
+        _body = note.Body;
+        _error = null;
+    }
+
+    private void Cancel()
+    {
+        _editing = false;
+        _editingId = null;
+    }
+
+    private async Task SaveAsync()
+    {
+        _busy = true;
+        try
+        {
+            var request = new SaveNoteRequest(_title.Trim(), _body.Trim());
+            if (_editingId is Guid id)
+                await Api.UpdateNoteAsync(id, request, _lifetime.Token);
+            else
+                await Api.CreateNoteAsync(request, _lifetime.Token);
+            _editing = false;
+            await LoadAsync();
+        }
+        catch (ApiException ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task DeleteAsync(NoteDto note)
+    {
+        if (_pendingDelete != note.Id)
+        {
+            _pendingDelete = note.Id;
+            return;
+        }
+
+        _busy = true;
+        try
+        {
+            await Api.DeleteNoteAsync(note.Id, _lifetime.Token);
+            _pendingDelete = null;
+            await LoadAsync();
+        }
+        catch (ApiException ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    public void Dispose() => _lifetime.Cancel();
+}

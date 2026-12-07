@@ -1,0 +1,120 @@
+@page "/platform/tenants/new"
+@attribute [Authorize(Roles = AppRoles.PlatformAdmin)]
+@inject TenantApiClient Api
+@inject NavigationManager Navigation
+@implements IDisposable
+
+<PageTitle>New customer · TenantHub</PageTitle>
+
+<header class="page-header">
+    <div>
+        <h1>New customer</h1>
+        <p class="lede">The first contact becomes the customer admin for this customer only.</p>
+    </div>
+</header>
+
+@if (_error is not null)
+{
+    <p class="banner banner-error" role="alert">@_error</p>
+}
+
+<form class="card form-grid" @onsubmit="CreateAsync">
+    <div class="form-row">
+        <label>
+            Customer name
+            <input value="@_name" @oninput="OnName" maxlength="80" required />
+        </label>
+        <label>
+            Slug
+            <input value="@_slug" @oninput="OnSlug" maxlength="40" required />
+        </label>
+    </div>
+    <div class="form-row">
+        <label>
+            Admin name
+            <input @bind="_adminName" maxlength="80" required />
+        </label>
+        <label>
+            Admin email
+            <input @bind="_adminEmail" type="email" maxlength="200" required />
+        </label>
+    </div>
+    <label>
+        Temporary password
+        <input @bind="_adminPassword" type="password" minlength="10" maxlength="200" required />
+    </label>
+    <div class="form-actions">
+        <button class="button" type="submit" disabled="@_busy">Create customer</button>
+        <a class="button button-quiet" href="/platform/tenants">Cancel</a>
+    </div>
+</form>
+
+@code {
+    private readonly CancellationTokenSource _lifetime = new();
+    private string _name = "";
+    private string _slug = "";
+    private string _adminName = "";
+    private string _adminEmail = "";
+    private string _adminPassword = "";
+    private string? _error;
+    private bool _slugEdited;
+    private bool _busy;
+
+    private void OnName(ChangeEventArgs change)
+    {
+        _name = change.Value?.ToString() ?? "";
+        if (!_slugEdited)
+            _slug = Slugify(_name);
+    }
+
+    private void OnSlug(ChangeEventArgs change)
+    {
+        _slugEdited = true;
+        _slug = change.Value?.ToString() ?? "";
+    }
+
+    private async Task CreateAsync()
+    {
+        _busy = true;
+        try
+        {
+            var created = await Api.CreateTenantAsync(
+                new CreateTenantRequest(_name.Trim(), _slug.Trim().ToLowerInvariant(), _adminEmail.Trim(), _adminName.Trim(), _adminPassword),
+                _lifetime.Token);
+            Navigation.NavigateTo($"/platform/tenants/{created.Id}");
+        }
+        catch (ApiException ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private static string Slugify(string value)
+    {
+        var chars = new List<char>(value.Length);
+        var pendingDash = false;
+        foreach (var character in value.Trim().ToLowerInvariant())
+        {
+            if (char.IsAsciiLetterOrDigit(character))
+            {
+                chars.Add(character);
+                pendingDash = false;
+            }
+            else if (!pendingDash && chars.Count > 0)
+            {
+                chars.Add('-');
+                pendingDash = true;
+            }
+        }
+
+        if (chars.Count > 0 && chars[^1] == '-')
+            chars.RemoveAt(chars.Count - 1);
+        return new string(chars.ToArray());
+    }
+
+    public void Dispose() => _lifetime.Cancel();
+}

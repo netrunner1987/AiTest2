@@ -1,0 +1,566 @@
+@page "/clients/{ClientId:guid}"
+@attribute [Authorize(Roles = AppRoles.TenantUsers)]
+@inject TenantApiClient Api
+@inject NavigationManager Navigation
+@implements IDisposable
+
+<PageTitle>@(_detail?.Name ?? "Client") · TenantHub</PageTitle>
+
+<div class="client-page">
+@if (_notice is not null)
+{
+    <p class="banner banner-ok" role="status">@_notice</p>
+}
+
+@if (_error is not null)
+{
+    <p class="banner banner-error" role="alert">@_error</p>
+}
+
+@if (_detail is null)
+{
+    <p class="muted">Loading client…</p>
+}
+else
+{
+    <header class="page-header">
+        <div>
+            <p class="eyebrow"><a href="/clients">Clients</a></p>
+            <h1 class="client-title">
+                @if (ColorSwatch != "transparent")
+                {
+                    <span class="color-swatch" style="background:@ColorSwatch" aria-hidden="true"></span>
+                }
+                <span>@_detail.Name</span>
+            </h1>
+            <p class="lede">Assign client contacts to each job. Contacts stay with this client.</p>
+        </div>
+        <button class="button button-danger" type="button" @onclick="DeleteClientAsync">
+            @(_pendingClientDelete ? "Confirm delete" : "Delete client")
+        </button>
+    </header>
+
+    <form class="card form-grid" @onsubmit="SaveClientAsync">
+        <div class="client-name-row">
+            <label>
+                Name
+                <input @bind="_name" maxlength="120" required />
+            </label>
+            <label>
+                Status
+                <select class="@StatusTone(_status)" @bind="_status">
+                    @foreach (var status in ClientStatuses.All)
+                    {
+                        <option class="@StatusTone(status)" value="@status">@status</option>
+                    }
+                </select>
+            </label>
+        </div>
+        <div class="address-scroll">
+            <div class="client-profile-row">
+                <label>
+                    Alpha
+                    <input @bind="_alpha" maxlength="20" />
+                </label>
+                <label>
+                    Phone
+                    <input @bind="_phone" maxlength="40" autocomplete="tel" />
+                </label>
+                <label>
+                    Fax
+                    <input @bind="_fax" maxlength="40" />
+                </label>
+                <label>
+                    Email
+                    <input @bind="_email" type="email" maxlength="200" autocomplete="email" />
+                </label>
+                <label>
+                    Website
+                    <input @bind="_website" maxlength="200" />
+                </label>
+            </div>
+        </div>
+        <div class="client-branch-row">
+            <label>
+                Branch
+                <select @bind="_branch">
+                    <option value="">—</option>
+                    @foreach (var branch in BranchOptions)
+                    {
+                        <option value="@branch">@branch</option>
+                    }
+                </select>
+            </label>
+            <div class="client-flags">
+                <label class="inline-check">
+                    <input type="checkbox" @bind="_creditApproved" />
+                    Credit Approved
+                </label>
+                <label class="inline-check">
+                    <input type="checkbox" @bind="_temp" />
+                    Temp
+                </label>
+                <label class="inline-check">
+                    <input type="checkbox" @bind="_tempToHire" />
+                    Temp to Hire
+                </label>
+                <label class="inline-check">
+                    <input type="checkbox" @bind="_directHire" />
+                    Direct Hire
+                </label>
+            </div>
+        </div>
+        <div class="client-branch-row">
+            <label>
+                Contact person
+                <select @bind="_contactPersonId">
+                    <option value="">—</option>
+                    @foreach (var person in ContactChoices)
+                    {
+                        <option value="@person.Id">@PersonNames.Format(person)</option>
+                    }
+                </select>
+                @if ((_detail.Contacts?.Count ?? 0) == 0)
+                {
+                    <span class="muted">Add a client contact below, then choose them here.</span>
+                }
+            </label>
+            <label>
+                Color
+                <span class="color-entry">
+                    <input @bind="_color" @bind:event="oninput" maxlength="7" placeholder="#1D4E89" spellcheck="false" />
+                    <span class="color-swatch" style="background:@ColorSwatch" aria-hidden="true"></span>
+                </span>
+            </label>
+        </div>
+        <div class="client-logo-row">
+            @if (!string.IsNullOrEmpty(_logoUrl))
+            {
+                <img class="client-logo" src="@_logoUrl" alt="Client logo" />
+            }
+            <label>
+                Logo
+                <InputFile OnChange="OnLogoSelected" accept="image/png,image/jpeg,image/gif,image/webp" />
+                <span class="muted">PNG, JPEG, GIF, or WebP. Up to 1.5 MB.</span>
+            </label>
+            @if (!string.IsNullOrEmpty(_logoUrl))
+            {
+                <button class="button button-danger" type="button" @onclick="ClearLogo">Remove logo</button>
+            }
+        </div>
+        <div class="address-scroll">
+            <div class="address-row">
+                <label>
+                    Address 1
+                    <input @bind="_address1" maxlength="160" autocomplete="address-line1" />
+                </label>
+                <label>
+                    Address 2
+                    <input @bind="_address2" maxlength="160" autocomplete="address-line2" />
+                </label>
+                <label>
+                    City
+                    <input @bind="_city" @bind:after="SyncFormCity" list="client-cities" maxlength="80" autocomplete="off" />
+                    <datalist id="client-cities">
+                        @foreach (var city in PostalLookup.CityNames(_places))
+                        {
+                            <option value="@city"></option>
+                        }
+                    </datalist>
+                </label>
+                <label>
+                    State
+                    <input @bind="_state" maxlength="40" autocomplete="address-level1" />
+                </label>
+                <label>
+                    Postal
+                    <input @bind="_postal" @bind:event="oninput" @bind:after="ApplyFormPostal" maxlength="20" autocomplete="postal-code" />
+                </label>
+                <label>
+                    Country
+                    <select @bind="_country" @bind:after="ApplyFormPostal" autocomplete="country">
+                        @foreach (var country in ClientCountries)
+                        {
+                            <option value="@country.Code">@country.Code — @country.Name</option>
+                        }
+                    </select>
+                </label>
+                <label>
+                    County
+                    <input @bind="_county" maxlength="80" />
+                </label>
+            </div>
+        </div>
+        <fieldset class="pick-set">
+            <legend>States with work</legend>
+            <div class="pick-grid">
+                @foreach (var state in UsStates.All)
+                {
+                    <label class="inline-check">
+                        <input type="checkbox" checked="@_workStates.Contains(state.Code)" @onchange="args => Toggle(_workStates, state.Code, args)" />
+                        @state.Code — @state.Name
+                    </label>
+                }
+            </div>
+        </fieldset>
+        <div class="address-scroll">
+            <fieldset class="pick-set">
+                <legend>Industries</legend>
+                <div class="pick-row">
+                    @foreach (var industry in WorkIndustries.All)
+                    {
+                        <label class="inline-check">
+                            <input type="checkbox" checked="@_industries.Contains(industry.Code)" @onchange="args => Toggle(_industries, industry.Code, args)" />
+                            @industry.Name
+                        </label>
+                    }
+                </div>
+            </fieldset>
+        </div>
+        <fieldset class="pick-set">
+            <legend>Notes</legend>
+            <textarea class="client-notes" @bind="_notes" maxlength="8000" rows="6"></textarea>
+        </fieldset>
+        <div class="form-actions">
+            <button class="button" type="submit" disabled="@_busy">Save client</button>
+        </div>
+    </form>
+
+    <section>
+        <header class="page-header">
+            <div>
+                <h2>Jobs</h2>
+                <p class="lede">Create and edit postings on the jobs page.</p>
+            </div>
+            <a class="button" href="@($"/jobs/new?client={ClientId}")">New job</a>
+        </header>
+
+        @if (_detail.Jobs.Count == 0)
+        {
+            <p class="empty">No jobs yet.</p>
+        }
+        else
+        {
+            <ul class="stack">
+                @foreach (var job in _detail.Jobs)
+                {
+                    <li class="card">
+                        <h3><a href="@($"/jobs/{job.Id}")">@job.Title</a></h3>
+                        <p class="muted">
+                            @JobStatuses.Label(job.Status)
+                            @if (!string.IsNullOrWhiteSpace(job.JobNumber))
+                            {
+                                <span> · Job #@job.JobNumber</span>
+                            }
+                        </p>
+                    </li>
+                }
+            </ul>
+        }
+    </section>
+
+    <OrganizationPeople Heading="Client contacts"
+                        AddLabel="New contact"
+                        EmptyText="No client contacts yet."
+                        People="_detail.Contacts"
+                        SelectedId="SelectedContactId"
+                        NameParts="true"
+                        MultiplePhones="true"
+                        PhoneTypes="_phoneTypes"
+                        Prefixes="_prefixes"
+                        Suffixes="_suffixes"
+                        OnSave="SaveContactAsync"
+                        OnDelete="DeleteContactAsync" />
+}
+</div>
+
+@code {
+    private readonly CancellationTokenSource _lifetime = new();
+    private global::TenantHub.Contracts.ClientDetail? _detail;
+    private Guid _loadedId;
+    private string? _error;
+    private string? _notice;
+    private bool _busy;
+    private string _name = "";
+    private string _status = ClientStatuses.Active;
+    private string _alpha = "";
+    private string _phone = "";
+    private string _fax = "";
+    private string _email = "";
+    private string _website = "";
+    private string _branch = "";
+    private string _contactPersonId = "";
+    private string _color = "";
+    private bool _creditApproved;
+    private bool _temp;
+    private bool _tempToHire;
+    private bool _directHire;
+    private string? _logoUrl;
+    private string? _logoBase64;
+    private bool _removeLogo;
+    private string _address1 = "";
+    private string _address2 = "";
+    private string _city = "";
+    private string _state = "";
+    private string _postal = "";
+    private string _country = Countries.DefaultCode;
+    private string _county = "";
+    private string _notes = "";
+    private IReadOnlyList<PostalPlace> _places = [];
+    private readonly HashSet<string> _workStates = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _industries = new(StringComparer.OrdinalIgnoreCase);
+    private bool _pendingClientDelete;
+    private IReadOnlyList<LookupItem> _prefixes = [];
+    private IReadOnlyList<LookupItem> _suffixes = [];
+    private IReadOnlyList<LookupItem> _phoneTypes = [];
+
+    [Parameter]
+    public Guid ClientId { get; set; }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_loadedId == ClientId && _detail is not null)
+            return;
+        _loadedId = ClientId;
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            var lookups = await Api.GetLookupsAsync(_lifetime.Token);
+            _prefixes = lookups.Where(item => item.Category == "Prefix").ToList();
+            _suffixes = lookups.Where(item => item.Category == "Suffix").ToList();
+            _phoneTypes = lookups.Where(item => item.Category == "PhoneType").ToList();
+            _detail = await Api.GetClientAsync(ClientId, _lifetime.Token);
+            CopyClient(_detail);
+            _error = null;
+        }
+        catch (ApiException ex)
+        {
+            _detail = null;
+            _error = ex.Message;
+        }
+    }
+
+    private async Task SaveClientAsync()
+    {
+        _busy = true;
+        _notice = null;
+        try
+        {
+            _detail = await Api.UpdateClientAsync(ClientId, ClientRequest(), _lifetime.Token);
+            CopyClient(_detail);
+            _error = null;
+            _notice = "Client saved.";
+        }
+        catch (ApiException ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private void CopyClient(global::TenantHub.Contracts.ClientDetail client)
+    {
+        _name = client.Name;
+        _status = ClientStatuses.Resolve(client.Status, client.IsActive);
+        _alpha = client.Alpha;
+        _phone = client.Phone;
+        _fax = client.Fax;
+        _email = client.Email;
+        _website = client.Website;
+        _branch = client.Branch ?? "";
+        _contactPersonId = client.ContactPersonId?.ToString() ?? "";
+        _color = client.Color ?? "";
+        _creditApproved = client.CreditApproved;
+        _temp = client.Temp;
+        _tempToHire = client.TempToHire;
+        _directHire = client.DirectHire;
+        _logoBase64 = null;
+        _removeLogo = false;
+        _logoUrl = string.IsNullOrEmpty(client.LogoBase64)
+            ? null
+            : $"data:{(string.IsNullOrWhiteSpace(client.LogoContentType) ? "image/png" : client.LogoContentType)};base64,{client.LogoBase64}";
+        _address1 = client.Address1;
+        _address2 = client.Address2;
+        _city = client.City;
+        _state = client.State;
+        _postal = client.PostalCode;
+        _country = Countries.Normalize(client.Country);
+        _county = client.County;
+        _notes = client.Notes ?? "";
+        LoadPlaces();
+        ReplaceSelection(_workStates, client.WorkStates);
+        ReplaceSelection(_industries, client.Industries);
+    }
+
+    private static void ReplaceSelection(HashSet<string> selected, IReadOnlyList<string>? values)
+    {
+        selected.Clear();
+        if (values is null)
+            return;
+        foreach (var value in values)
+            selected.Add(value);
+    }
+
+    private static void Toggle(HashSet<string> selected, string code, ChangeEventArgs args)
+    {
+        if (args.Value is bool on && on)
+            selected.Add(code);
+        else
+            selected.Remove(code);
+    }
+
+    private IEnumerable<Country> ClientCountries =>
+        string.IsNullOrWhiteSpace(_country)
+        || Countries.All.Any(country => country.Code.Equals(_country, StringComparison.OrdinalIgnoreCase))
+            ? Countries.All
+            : new[] { new Country(_country, _country) }.Concat(Countries.All);
+
+    private IEnumerable<string> BranchOptions =>
+        string.IsNullOrWhiteSpace(_branch)
+        || ClientBranches.All.Contains(_branch, StringComparer.OrdinalIgnoreCase)
+            ? ClientBranches.All
+            : new[] { _branch }.Concat(ClientBranches.All);
+
+    private IEnumerable<OrganizationPersonDto> ContactChoices =>
+        (_detail?.Contacts ?? []).OrderBy(person => PersonNames.Format(person), StringComparer.OrdinalIgnoreCase);
+
+    private Guid? SelectedContactId =>
+        Guid.TryParse(_contactPersonId, out var id) && id != Guid.Empty ? id : null;
+
+    private string ColorSwatch =>
+        ClientColors.Canonical(_color) is { Length: > 0 } color ? color : "transparent";
+
+    private void ApplyFormPostal() =>
+        PostalLookup.Apply(_country, _postal, ref _city, ref _state, ref _county, out _places, fill: true);
+
+    private void LoadPlaces() =>
+        PostalLookup.Apply(_country, _postal, ref _city, ref _state, ref _county, out _places, fill: false);
+
+    private void SyncFormCity() => PostalLookup.SyncCity(_places, _city, ref _state, ref _county);
+
+    private static string StatusTone(string status) => status switch
+    {
+        ClientStatuses.Active => "status-active",
+        ClientStatuses.Inactive => "status-inactive",
+        ClientStatuses.Delete => "status-delete",
+        ClientStatuses.DoNotService => "status-dns",
+        ClientStatuses.Prospect => "status-prospect",
+        _ => ""
+    };
+
+    private async Task OnLogoSelected(InputFileChangeEventArgs args)
+    {
+        var file = args.File;
+        if (file.Size > ClientLogo.MaxBytes)
+        {
+            _error = "Choose a logo image up to 1.5 MB.";
+            return;
+        }
+
+        try
+        {
+            await using var stream = file.OpenReadStream(ClientLogo.MaxBytes);
+            using var memory = new MemoryStream();
+            await stream.CopyToAsync(memory);
+            var bytes = memory.ToArray();
+            var type = ClientLogo.DetectContentType(bytes);
+            if (type is null)
+            {
+                _error = "Choose a PNG, JPEG, GIF, or WebP logo.";
+                return;
+            }
+
+            _logoBase64 = Convert.ToBase64String(bytes);
+            _logoUrl = $"data:{type};base64,{_logoBase64}";
+            _removeLogo = false;
+            _error = null;
+        }
+        catch (IOException)
+        {
+            _error = "Choose a logo image up to 1.5 MB.";
+        }
+    }
+
+    private void ClearLogo()
+    {
+        _logoUrl = null;
+        _logoBase64 = null;
+        _removeLogo = true;
+    }
+
+    private SaveClientRequest ClientRequest() => new(
+        _name.Trim(),
+        ClientStatuses.CountsAsActive(_status),
+        _address1.Trim(),
+        _address2.Trim(),
+        _city.Trim(),
+        _state.Trim(),
+        _postal.Trim(),
+        _country.Trim(),
+        _county.Trim(),
+        _workStates.OrderBy(code => code, StringComparer.Ordinal).ToList(),
+        _industries.OrderBy(code => code, StringComparer.Ordinal).ToList(),
+        _status,
+        _alpha.Trim(),
+        _phone.Trim(),
+        _fax.Trim(),
+        _email.Trim(),
+        _website.Trim(),
+        _creditApproved,
+        _temp,
+        _tempToHire,
+        _directHire,
+        _branch,
+        string.IsNullOrEmpty(_logoBase64) ? null : _logoBase64,
+        _removeLogo && string.IsNullOrEmpty(_logoBase64),
+        SelectedContactId ?? Guid.Empty,
+        _color.Trim(),
+        _notes.Trim());
+
+    private async Task DeleteClientAsync()
+    {
+        if (!_pendingClientDelete)
+        {
+            _pendingClientDelete = true;
+            return;
+        }
+
+        _busy = true;
+        try
+        {
+            await Api.DeleteClientAsync(ClientId, _lifetime.Token);
+            Navigation.NavigateTo("/clients");
+        }
+        catch (ApiException ex)
+        {
+            _error = ex.Message;
+            _busy = false;
+        }
+    }
+
+    private async Task SaveContactAsync((Guid? Id, SaveOrganizationPersonRequest Request) save)
+    {
+        if (save.Id is Guid id)
+            await Api.UpdateClientContactAsync(id, save.Request, _lifetime.Token);
+        else
+            await Api.CreateClientContactAsync(ClientId, save.Request, _lifetime.Token);
+        await LoadAsync();
+        if (_error is null)
+            _notice = "Contact saved.";
+    }
+
+    private async Task DeleteContactAsync(Guid id)
+    {
+        await Api.DeleteClientContactAsync(id, _lifetime.Token);
+        await LoadAsync();
+    }
+
+    public void Dispose() => _lifetime.Cancel();
+}

@@ -1,0 +1,93 @@
+﻿@inherits LayoutComponentBase
+@using System.Security.Claims
+
+<TokenBootstrap />
+<div class="shell">
+    <aside class="sidebar">
+        <div>
+            <a class="brand" href="/"><span class="brand-mark" aria-hidden="true"></span><span>TenantHub</span></a>
+            <p class="eyebrow">@_contextLabel</p>
+        </div>
+        <nav class="nav" aria-label="Primary">
+            <AuthorizeView Roles="@AppRoles.PlatformAdmin">
+                <Authorized>
+                    <NavLink href="/platform/tenants" Match="NavLinkMatch.Prefix">Customers</NavLink>
+                </Authorized>
+            </AuthorizeView>
+            <AuthorizeView Roles="@AppRoles.TenantUsers">
+                <Authorized>
+                    <NavLink href="/home">Home</NavLink>
+                    <NavLink href="/clients">Clients</NavLink>
+                    <NavLink href="/jobs" Match="NavLinkMatch.All">Jobs</NavLink>
+                    <NavLink href="/jobs/board" Match="NavLinkMatch.Prefix">Board</NavLink>
+                    <NavLink href="/vendors">Vendors</NavLink>
+                    <NavLink href="/notes">Notes</NavLink>
+                </Authorized>
+            </AuthorizeView>
+            <AuthorizeView Roles="@AppRoles.TenantAdmin">
+                <Authorized>
+                    @if (_tenantHref is not null)
+                    {
+                        <NavLink href="@_tenantHref" Match="NavLinkMatch.All">Customer</NavLink>
+                    }
+                    <NavLink href="/users">Contacts</NavLink>
+                </Authorized>
+            </AuthorizeView>
+        </nav>
+    </aside>
+    <div class="workspace">
+        <header class="topbar">
+            <div class="who">
+                <strong>@_userLabel</strong>
+                <span class="muted">@_roleLabel</span>
+            </div>
+            <form method="post" action="/account/logout">
+                <AntiforgeryToken />
+                <button class="button button-quiet" type="submit">Sign out</button>
+            </form>
+        </header>
+        <main class="content">
+            @Body
+        </main>
+    </div>
+</div>
+
+<div id="blazor-error-ui" data-nosnippet>
+    An unhandled error has occurred.
+    <a href="." class="reload">Reload</a>
+    <span class="dismiss">×</span>
+</div>
+
+@code {
+    private string _userLabel = "";
+    private string _roleLabel = "";
+    private string _contextLabel = "";
+    private string? _tenantHref;
+
+    [CascadingParameter]
+    private Task<AuthenticationState>? AuthenticationState { get; set; }
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (AuthenticationState is null)
+            return;
+
+        var state = await AuthenticationState;
+        var user = state.User;
+        _userLabel = user.Identity?.Name ?? user.FindFirst(ClaimTypes.Email)?.Value ?? "Signed in";
+        _roleLabel = RoleLabel(user.FindFirst(ClaimTypes.Role)?.Value);
+        _contextLabel = user.FindFirst("tenant_name")?.Value
+            ?? (user.IsInRole(AppRoles.PlatformAdmin) ? "Platform" : "Workspace");
+        if (user.IsInRole(AppRoles.TenantAdmin)
+            && Guid.TryParse(user.FindFirst("tenant_id")?.Value, out var tenantId))
+            _tenantHref = $"/platform/tenants/{tenantId}";
+    }
+
+    private static string RoleLabel(string? role) => role switch
+    {
+        AppRoles.PlatformAdmin => "Platform admin",
+        AppRoles.TenantAdmin => "Customer admin",
+        AppRoles.Member => "Member",
+        _ => ""
+    };
+}

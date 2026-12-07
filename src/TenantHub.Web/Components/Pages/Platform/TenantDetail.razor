@@ -1,0 +1,656 @@
+@page "/platform/tenants/{TenantId:guid}"
+@attribute [Authorize(Roles = AppRoles.PlatformAdmin + "," + AppRoles.TenantAdmin)]
+@inject TenantApiClient Api
+@implements IDisposable
+
+<PageTitle>@(_tenant?.Name ?? "Customer") · TenantHub</PageTitle>
+
+@if (_notice is not null)
+{
+    <p class="banner banner-ok" role="status">@_notice</p>
+}
+
+@if (_error is not null)
+{
+    <p class="banner banner-error" role="alert">@_error</p>
+}
+
+@if (_tenant is null && _error is null)
+{
+    <p class="muted">Loading customer…</p>
+}
+else if (_tenant is not null)
+{
+    <header class="page-header">
+        <div>
+            <p class="eyebrow">
+                @if (_platformAdmin)
+                {
+                    <a href="/platform/tenants">Customers</a>
+                    <text> / </text>
+                }
+                @_tenant.Slug
+            </p>
+            <h1>@_tenant.Name</h1>
+            <p class="lede">
+                <span class="badge @(_tenant.IsActive ? "badge-ok" : "badge-off")">@(_tenant.IsActive ? "Active" : "Suspended")</span>
+                Created @_tenant.CreatedAt.ToLocalTime().ToString("D")
+            </p>
+        </div>
+        @if (_platformAdmin)
+        {
+            <button class="button @(_tenant.IsActive ? "button-danger" : "")" type="button" disabled="@_busy" @onclick="ToggleStatusAsync">
+                @StatusLabel
+            </button>
+        }
+    </header>
+
+    <section class="card">
+        <h2>Details</h2>
+        <form class="form-grid" @onsubmit="SaveAsync">
+            <div class="form-row">
+                <label>
+                    Customer name
+                    <input @bind="_name" maxlength="80" required />
+                </label>
+                <label>
+                    Slug
+                    <input @bind="_slug" maxlength="40" required />
+                </label>
+            </div>
+            <div class="form-actions">
+                <button class="button" type="submit" disabled="@_busy">Save</button>
+            </div>
+        </form>
+    </section>
+
+    <section class="card">
+        <header class="page-header">
+            <div>
+                <h2>Locations</h2>
+                <p class="muted">Add the places this customer works from. Mark one as primary.</p>
+            </div>
+            <button class="button" type="button" disabled="@_busy" @onclick="StartLocation">Add location</button>
+        </header>
+        @if (_editingLocation)
+        {
+            <form class="form-grid" @onsubmit="SaveLocationAsync">
+                <h3>@(_editingLocationId is null ? "New location" : "Edit location")</h3>
+                <div class="address-scroll">
+                    <div class="address-row">
+                        <label>
+                            Address 1
+                            <input @bind="_locationAddress1" maxlength="160" autocomplete="address-line1" />
+                        </label>
+                        <label>
+                            Address 2
+                            <input @bind="_locationAddress2" maxlength="160" autocomplete="address-line2" />
+                        </label>
+                        <label>
+                            City
+                            <input @bind="_locationCity" maxlength="80" autocomplete="address-level2" />
+                        </label>
+                        <label>
+                            State
+                            <select @bind="_locationState" autocomplete="address-level1">
+                                <option value="">—</option>
+                                @foreach (var state in LocationStates)
+                                {
+                                    <option value="@state.Code">@state.Code — @state.Name</option>
+                                }
+                            </select>
+                        </label>
+                        <label>
+                            Postal code
+                            <input @bind="_locationPostal" maxlength="20" autocomplete="postal-code" />
+                        </label>
+                        <label>
+                            Country
+                            <select @bind="_locationCountry" autocomplete="country">
+                                @foreach (var country in LocationCountries)
+                                {
+                                    <option value="@country.Code">@country.Code — @country.Name</option>
+                                }
+                            </select>
+                        </label>
+                        <label>
+                            County
+                            <input @bind="_locationCounty" maxlength="80" />
+                        </label>
+                    </div>
+                </div>
+                <label class="inline-check">
+                    <input type="checkbox" @bind="_locationPrimary" />
+                    Primary
+                </label>
+                <div class="form-actions">
+                    <button class="button" type="submit" disabled="@_busy">Save location</button>
+                    <button class="button button-quiet" type="button" disabled="@_busy" @onclick="CancelLocation">Cancel</button>
+                </div>
+            </form>
+        }
+        @if (_tenant.Locations.Count == 0)
+        {
+            <p class="empty">No locations yet.</p>
+        }
+        else
+        {
+            <table class="table">
+                <thead>
+                    <tr><th>Address</th><th></th></tr>
+                </thead>
+                <tbody>
+                    @foreach (var location in _tenant.Locations)
+                    {
+                        <tr>
+                            <td>
+                                @FormatLocation(location)
+                                @if (location.IsPrimary)
+                                {
+                                    <span class="badge badge-ok">Primary</span>
+                                }
+                            </td>
+                            <td class="actions">
+                                @if (_pendingLocationDelete == location.Id)
+                                {
+                                    <button class="button button-danger" type="button" disabled="@_busy" @onclick="() => DeleteLocationAsync(location)">Confirm delete</button>
+                                    <button class="button button-quiet" type="button" disabled="@_busy" @onclick="() => _pendingLocationDelete = null">Cancel</button>
+                                }
+                                else
+                                {
+                                    <button class="button button-quiet" type="button" disabled="@_busy" @onclick="() => BeginLocation(location)">Edit</button>
+                                    <button class="button button-quiet" type="button" disabled="@_busy" @onclick="() => _pendingLocationDelete = location.Id">Delete</button>
+                                }
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        }
+    </section>
+
+    <section class="card">
+        <h2>Contacts</h2>
+        <p class="muted">Add a contact or update an existing account. Leave the password blank to keep the current one. Email and phone are saved with that contact.</p>
+        <form class="form-grid" @onsubmit="CreateUserAsync">
+            <div class="form-row">
+                <label>
+                    Name
+                    <input @bind="_newName" maxlength="80" required />
+                </label>
+                <label>
+                    Email
+                    <input @bind="_newEmail" type="email" maxlength="200" required />
+                </label>
+            </div>
+            <div class="form-row">
+                <label>
+                    Password
+                    <input @bind="_newPassword" type="password" minlength="10" maxlength="200" required />
+                </label>
+                <label>
+                    Role
+                    <select @bind="_newRole">
+                        <option value="@AppRoles.Member">Member</option>
+                        <option value="@AppRoles.TenantAdmin">Customer admin</option>
+                    </select>
+                </label>
+            </div>
+            <div class="form-actions">
+                <button class="button" type="submit" disabled="@_busy">Add contact</button>
+            </div>
+        </form>
+        @if (_editingUserId is not null)
+        {
+            <form class="form-grid" @onsubmit="UpdateUserAsync">
+                <h3>Update @_editName</h3>
+                <div class="form-row">
+                    <label>
+                        Name
+                        <input @bind="_editName" maxlength="80" required />
+                    </label>
+                    <label>
+                        Email
+                        <input @bind="_editEmail" type="email" maxlength="200" required />
+                    </label>
+                </div>
+                <div class="form-row">
+                    <label>
+                        New password
+                        <input @bind="_editPassword" type="password" maxlength="200" />
+                    </label>
+                    <label>
+                        Role
+                        <select @bind="_editRole">
+                            <option value="@AppRoles.Member">Member</option>
+                            <option value="@AppRoles.TenantAdmin">Customer admin</option>
+                        </select>
+                    </label>
+                </div>
+                <label class="inline-check">
+                    <input type="checkbox" @bind="_editActive" />
+                    Active
+                </label>
+                <ContactEditor Emails="_editEmails" Phones="_editPhones" EmailTypes="_emailTypes" PhoneTypes="_phoneTypes" Disabled="_busy" />
+                <div class="form-actions">
+                    <button class="button" type="submit" disabled="@_busy">Save contact</button>
+                    <button class="button button-quiet" type="button" disabled="@_busy" @onclick="CancelEdit">Cancel</button>
+                </div>
+            </form>
+        }
+        @if (_tenant.Users.Count == 0)
+        {
+            <p class="empty">No contacts yet.</p>
+        }
+        else
+        {
+            <table class="table">
+                <thead>
+                    <tr><th>Name</th><th>Email</th><th>Phone</th><th>Role</th><th>Status</th><th></th></tr>
+                </thead>
+                <tbody>
+                    @foreach (var user in _tenant.Users)
+                    {
+                        <tr>
+                            <td>@user.DisplayName</td>
+                            <td>@user.Email</td>
+                            <td>@ContactDrafts.PhoneSummary(user.Phones)</td>
+                            <td>@(user.Role == AppRoles.TenantAdmin ? "Customer admin" : "Member")</td>
+                            <td><span class="badge @(user.IsActive ? "badge-ok" : "badge-off")">@(user.IsActive ? "Active" : "Inactive")</span></td>
+                            <td class="actions">
+                                <button class="button button-quiet" type="button" disabled="@_busy" @onclick="() => BeginEdit(user)">Edit</button>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        }
+    </section>
+}
+
+@code {
+    private readonly CancellationTokenSource _lifetime = new();
+    private TenantHub.Contracts.TenantDetail? _tenant;
+    private string? _error;
+    private string? _notice;
+    private bool _busy;
+    private bool _confirmSuspend;
+    private bool _platformAdmin;
+    private string _name = "";
+    private string _slug = "";
+    private bool _editingLocation;
+    private Guid? _editingLocationId;
+    private Guid? _pendingLocationDelete;
+    private string _locationAddress1 = "";
+    private string _locationAddress2 = "";
+    private string _locationCity = "";
+    private string _locationState = "";
+    private string _locationPostal = "";
+    private string _locationCountry = Countries.DefaultCode;
+    private string _locationCounty = "";
+    private bool _locationPrimary;
+    private string _newName = "";
+    private string _newEmail = "";
+    private string _newPassword = "";
+    private string _newRole = AppRoles.Member;
+    private Guid? _editingUserId;
+    private string _editName = "";
+    private string _editEmail = "";
+    private string _editPassword = "";
+    private string _editRole = AppRoles.Member;
+    private bool _editActive = true;
+    private bool _lookupsLoaded;
+    private List<EmailDraft> _editEmails = [];
+    private List<PhoneDraft> _editPhones = [];
+    private IReadOnlyList<LookupItem> _emailTypes = [];
+    private IReadOnlyList<LookupItem> _phoneTypes = [];
+
+    [Parameter]
+    public Guid TenantId { get; set; }
+
+    [CascadingParameter]
+    private Task<AuthenticationState>? AuthenticationState { get; set; }
+
+    private string StatusLabel =>
+        _tenant is null ? "" :
+        !_tenant.IsActive ? "Activate" :
+        _confirmSuspend ? "Confirm suspend" : "Suspend";
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (AuthenticationState is not null)
+        {
+            var state = await AuthenticationState;
+            _platformAdmin = state.User.IsInRole(AppRoles.PlatformAdmin);
+            if (!_platformAdmin
+                && (!Guid.TryParse(state.User.FindFirst("tenant_id")?.Value, out var ownTenant) || ownTenant != TenantId))
+            {
+                _tenant = null;
+                _error = "You can only edit your own tenant.";
+                return;
+            }
+        }
+
+        await LoadLookupsAsync();
+        await LoadAsync();
+    }
+
+    private async Task LoadLookupsAsync()
+    {
+        if (_lookupsLoaded)
+            return;
+
+        try
+        {
+            var lookups = await Api.GetLookupsAsync(_lifetime.Token);
+            _emailTypes = lookups.Where(item => item.Category == "EmailType").ToList();
+            _phoneTypes = lookups.Where(item => item.Category == "PhoneType").ToList();
+            _lookupsLoaded = true;
+        }
+        catch (ApiException ex)
+        {
+            _error = ex.Message;
+        }
+    }
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            _tenant = await Api.GetTenantAsync(TenantId, _lifetime.Token);
+            _name = _tenant.Name;
+            _slug = _tenant.Slug;
+            _error = null;
+        }
+        catch (ApiException ex)
+        {
+            _notice = null;
+            _error = ex.Message;
+        }
+    }
+
+    private async Task SaveAsync()
+    {
+        if (_tenant is null)
+            return;
+
+        _busy = true;
+        _notice = null;
+        try
+        {
+            _tenant = await Api.UpdateTenantAsync(
+                _tenant.Id,
+                new UpdateTenantRequest(_name.Trim(), _slug.Trim().ToLowerInvariant()),
+                _lifetime.Token);
+            _name = _tenant.Name;
+            _slug = _tenant.Slug;
+            _error = null;
+            _notice = "Tenant details saved.";
+        }
+        catch (ApiException ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task ToggleStatusAsync()
+    {
+        if (_tenant is null)
+            return;
+
+        if (_tenant.IsActive && !_confirmSuspend)
+        {
+            _confirmSuspend = true;
+            return;
+        }
+
+        var activating = !_tenant.IsActive;
+        _busy = true;
+        _notice = null;
+        try
+        {
+            await Api.SetTenantStatusAsync(_tenant.Id, activating, _lifetime.Token);
+            _confirmSuspend = false;
+            await LoadAsync();
+            if (_error is null)
+                _notice = activating ? "Tenant activated." : "Tenant suspended.";
+        }
+        catch (ApiException ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task CreateUserAsync()
+    {
+        if (_tenant is null)
+            return;
+
+        _busy = true;
+        _notice = null;
+        try
+        {
+            var created = await Api.CreateTenantUserAsync(
+                _tenant.Id,
+                new CreateUserRequest(_newEmail.Trim(), _newName.Trim(), _newPassword, _newRole),
+                _lifetime.Token);
+            _newName = "";
+            _newEmail = "";
+            _newPassword = "";
+            _newRole = AppRoles.Member;
+            await LoadAsync();
+            if (_error is null)
+                _notice = $"{created.DisplayName} was added.";
+        }
+        catch (ApiException ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private IEnumerable<StateCode> LocationStates =>
+        string.IsNullOrWhiteSpace(_locationState)
+        || UsStates.All.Any(state => state.Code.Equals(_locationState, StringComparison.OrdinalIgnoreCase))
+            ? UsStates.All
+            : new[] { new StateCode(_locationState, _locationState) }.Concat(UsStates.All);
+
+    private IEnumerable<Country> LocationCountries =>
+        string.IsNullOrWhiteSpace(_locationCountry)
+        || Countries.All.Any(country => country.Code.Equals(_locationCountry, StringComparison.OrdinalIgnoreCase))
+            ? Countries.All
+            : new[] { new Country(_locationCountry, _locationCountry) }.Concat(Countries.All);
+
+    private void StartLocation()
+    {
+        _editingLocation = true;
+        _editingLocationId = null;
+        _pendingLocationDelete = null;
+        _locationAddress1 = "";
+        _locationAddress2 = "";
+        _locationCity = "";
+        _locationState = "";
+        _locationPostal = "";
+        _locationCountry = Countries.DefaultCode;
+        _locationCounty = "";
+        _locationPrimary = _tenant?.Locations.Count == 0;
+        _notice = null;
+        _error = null;
+    }
+
+    private void BeginLocation(TenantLocationDto location)
+    {
+        _editingLocation = true;
+        _editingLocationId = location.Id;
+        _pendingLocationDelete = null;
+        _locationAddress1 = location.Address1;
+        _locationAddress2 = location.Address2;
+        _locationCity = location.City;
+        _locationState = UsStates.Normalize(location.State);
+        _locationPostal = location.PostalCode;
+        _locationCountry = Countries.Normalize(location.Country);
+        _locationCounty = location.County;
+        _locationPrimary = location.IsPrimary;
+        _notice = null;
+        _error = null;
+    }
+
+    private void CancelLocation()
+    {
+        _editingLocation = false;
+        _editingLocationId = null;
+    }
+
+    private async Task SaveLocationAsync()
+    {
+        if (_tenant is null)
+            return;
+
+        _busy = true;
+        _notice = null;
+        try
+        {
+            var request = LocationRequest();
+            if (_editingLocationId is Guid locationId)
+                await Api.UpdateTenantLocationAsync(_tenant.Id, locationId, request, _lifetime.Token);
+            else
+                await Api.CreateTenantLocationAsync(_tenant.Id, request, _lifetime.Token);
+            _editingLocation = false;
+            _editingLocationId = null;
+            await LoadAsync();
+            if (_error is null)
+                _notice = "Location saved.";
+        }
+        catch (ApiException ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task DeleteLocationAsync(TenantLocationDto location)
+    {
+        if (_tenant is null)
+            return;
+
+        _busy = true;
+        _notice = null;
+        try
+        {
+            await Api.DeleteTenantLocationAsync(_tenant.Id, location.Id, _lifetime.Token);
+            if (_editingLocationId == location.Id)
+                CancelLocation();
+            _pendingLocationDelete = null;
+            await LoadAsync();
+            if (_error is null)
+                _notice = "Location removed.";
+        }
+        catch (ApiException ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private SaveTenantLocationRequest LocationRequest() => new(
+        _locationAddress1.Trim(),
+        _locationAddress2.Trim(),
+        _locationCity.Trim(),
+        _locationState.Trim(),
+        _locationPostal.Trim(),
+        _locationCountry.Trim(),
+        _locationCounty.Trim(),
+        _locationPrimary);
+
+    private static string FormatLocation(TenantLocationDto location)
+    {
+        var parts = new[]
+        {
+            location.Address1,
+            location.Address2,
+            location.City,
+            location.State,
+            location.PostalCode,
+            location.County,
+            location.Country
+        };
+        var text = string.Join(", ", parts.Where(part => !string.IsNullOrWhiteSpace(part)));
+        return string.IsNullOrWhiteSpace(text) ? "Location" : text;
+    }
+
+    private void BeginEdit(UserListItem user)
+    {
+        _editingUserId = user.Id;
+        _editName = user.DisplayName;
+        _editEmail = user.Email;
+        _editPassword = "";
+        _editRole = user.Role is AppRoles.TenantAdmin or AppRoles.Member ? user.Role : AppRoles.Member;
+        _editActive = user.IsActive;
+        _editEmails = ContactDrafts.FromEmails(user.Emails);
+        _editPhones = ContactDrafts.FromPhones(user.Phones);
+        _notice = null;
+        _error = null;
+    }
+
+    private void CancelEdit()
+    {
+        _editingUserId = null;
+        _editPassword = "";
+    }
+
+    private async Task UpdateUserAsync()
+    {
+        if (_tenant is null || _editingUserId is not Guid userId)
+            return;
+
+        _busy = true;
+        _notice = null;
+        try
+        {
+            var updated = await Api.UpdateTenantUserAsync(
+                _tenant.Id,
+                userId,
+                new UpdateUserRequest(
+                    _editEmail.Trim(),
+                    _editName.Trim(),
+                    _editPassword,
+                    _editRole,
+                    _editActive,
+                    ContactDrafts.EmailInputs(_editEmails),
+                    ContactDrafts.PhoneInputs(_editPhones)),
+                _lifetime.Token);
+            _editingUserId = null;
+            _editPassword = "";
+            await LoadAsync();
+            if (_error is null)
+                _notice = $"{updated.DisplayName} was updated.";
+        }
+        catch (ApiException ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    public void Dispose() => _lifetime.Cancel();
+}

@@ -1,0 +1,607 @@
+@page "/users"
+@attribute [Authorize(Roles = AppRoles.TenantAdmin)]
+@inject TenantApiClient Api
+@implements IDisposable
+
+<PageTitle>Contacts · TenantHub</PageTitle>
+
+<div class="contacts-page">
+<header class="page-header">
+    <div>
+        <h1>Contacts</h1>
+        <p class="lede">Add and edit contacts with their name, address, and phone numbers.</p>
+    </div>
+    <button class="button" type="button" disabled="@_busy" @onclick="BeginAdd">Add contact</button>
+</header>
+
+@if (_notice is not null)
+{
+    <p class="banner banner-ok" role="status">@_notice</p>
+}
+
+@if (_error is not null && !_formOpen)
+{
+    <p class="banner banner-error" role="alert">@_error</p>
+}
+
+@if (_users is null)
+{
+    <p class="muted">Loading contacts…</p>
+}
+else if (_users.Count == 0)
+{
+    <div class="card">
+        <p class="muted">No contacts yet.</p>
+    </div>
+}
+else
+{
+    <div class="card table-wrap">
+        <table class="table">
+            <thead>
+                <tr>
+                    <th>Name</th>
+                    <th>Email</th>
+                    <th>Phone</th>
+                    <th>Role</th>
+                    <th>Status</th>
+                    <th></th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var user in _users)
+                {
+                    <tr class="@RowClass(user)">
+                        <td>@user.DisplayName</td>
+                        <td>@user.Email</td>
+                        <td>@ContactDrafts.PhoneSummary(user.Phones)</td>
+                        <td>@RoleLabel(user.Role)</td>
+                        <td><span class="badge @(user.IsActive ? "badge-ok" : "badge-off")">@(user.IsActive ? "Active" : "Inactive")</span></td>
+                        <td class="actions">
+                            <button class="button button-quiet" type="button" disabled="@_busy" @onclick="() => BeginEdit(user)">Edit</button>
+                            <button class="button button-quiet" type="button" disabled="@_busy" @onclick="() => SetStatusAsync(user)">
+                                @(user.IsActive ? "Deactivate" : "Activate")
+                            </button>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}
+
+@if (_formOpen)
+{
+    <form class="card form-grid" @onsubmit="SaveAsync" @key="_editingUserId">
+        <h2>@FormHeading</h2>
+        @if (IsEdit)
+        {
+            <p class="muted">Leave the password blank to keep the current one.</p>
+        }
+        @if (_error is not null)
+        {
+            <p class="banner banner-error" role="alert">@_error</p>
+        }
+        <div class="address-scroll">
+            <div class="person-name-row">
+                <label>
+                    Prefix
+                    <select @bind="_prefixId">
+                        <option value="">—</option>
+                        @foreach (var item in Choices(_prefixes, _prefixId, _prefixName))
+                        {
+                            <option value="@item.LookupId">@item.DisplayName</option>
+                        }
+                    </select>
+                </label>
+                <label>
+                    First name
+                    <input @bind="_firstName" maxlength="80" required />
+                </label>
+                <label>
+                    Middle name
+                    <input @bind="_middleName" maxlength="80" />
+                </label>
+                <label>
+                    Last name
+                    <input @bind="_lastName" maxlength="80" required />
+                </label>
+                <label>
+                    Suffix
+                    <select @bind="_suffixId">
+                        <option value="">—</option>
+                        @foreach (var item in Choices(_suffixes, _suffixId, _suffixName))
+                        {
+                            <option value="@item.LookupId">@item.DisplayName</option>
+                        }
+                    </select>
+                </label>
+                <label>
+                    Family name
+                    <input @bind="_familyName" maxlength="80" />
+                </label>
+                <label>
+                    Nickname
+                    <input @bind="_nickname" maxlength="80" />
+                </label>
+            </div>
+        </div>
+        <div class="address-scroll">
+            <div class="address-row">
+                <label>
+                    Address 1
+                    <input @bind="_address1" maxlength="160" autocomplete="address-line1" />
+                </label>
+                <label>
+                    Address 2
+                    <input @bind="_address2" maxlength="160" autocomplete="address-line2" />
+                </label>
+                <label>
+                    City
+                    <input @bind="_city" @bind:after="SyncFormCity" list="contact-cities" maxlength="80" autocomplete="off" />
+                    <datalist id="contact-cities">
+                        @foreach (var city in PostalLookup.CityNames(_places))
+                        {
+                            <option value="@city"></option>
+                        }
+                    </datalist>
+                </label>
+                <label>
+                    State
+                    <select @bind="_state" autocomplete="address-level1">
+                        <option value="">—</option>
+                        @foreach (var state in StatesFor(_state))
+                        {
+                            <option value="@state.Code">@state.Code — @state.Name</option>
+                        }
+                    </select>
+                </label>
+                <label>
+                    Postal
+                    <input @bind="_postal" @bind:event="oninput" @bind:after="ApplyFormPostal" maxlength="20" autocomplete="postal-code" />
+                </label>
+                <label>
+                    Country
+                    <select @bind="_country" @bind:after="ApplyFormPostal" autocomplete="country">
+                        @foreach (var country in CountriesFor(_country))
+                        {
+                            <option value="@country.Code">@country.Code — @country.Name</option>
+                        }
+                    </select>
+                </label>
+                <label>
+                    County
+                    <input @bind="_county" maxlength="80" />
+                </label>
+            </div>
+        </div>
+        @if (IsEdit)
+        {
+            <div class="account-row">
+                <label>
+                    Sign-in email
+                    <input @bind="_email" type="email" maxlength="200" required />
+                </label>
+                <label>
+                    New password
+                    <input @bind="_password" type="password" maxlength="200" />
+                </label>
+                <label>
+                    Role
+                    <select @bind="_role">
+                        <option value="@AppRoles.Member">Member</option>
+                        <option value="@AppRoles.TenantAdmin">Customer admin</option>
+                    </select>
+                </label>
+                <label class="inline-check">
+                    <input type="checkbox" @bind="_active" />
+                    Active
+                </label>
+            </div>
+        }
+        else
+        {
+            <div class="form-row">
+                <label>
+                    Sign-in email
+                    <input @bind="_email" type="email" maxlength="200" required />
+                </label>
+                <label>
+                    Password
+                    <input @bind="_password" type="password" minlength="10" maxlength="200" required />
+                </label>
+            </div>
+            <div class="form-row">
+                <label>
+                    Role
+                    <select @bind="_role">
+                        <option value="@AppRoles.Member">Member</option>
+                        <option value="@AppRoles.TenantAdmin">Customer admin</option>
+                    </select>
+                </label>
+            </div>
+        }
+        <ContactEditor Emails="_emails" Phones="_phones" EmailTypes="_emailTypes" PhoneTypes="_phoneTypes" Disabled="_busy" />
+        <div class="form-actions">
+            <button class="button" type="submit" disabled="@_busy">@(IsEdit ? "Save contact" : "Add contact")</button>
+            <button class="button button-quiet" type="button" disabled="@_busy" @onclick="Cancel">Cancel</button>
+        </div>
+    </form>
+}
+
+</div>
+
+@code {
+    private readonly CancellationTokenSource _lifetime = new();
+    private IReadOnlyList<UserListItem>? _users;
+    private string? _error;
+    private string? _notice;
+    private bool _formOpen;
+    private bool _busy;
+    private bool _lookupsLoaded;
+    private Guid? _editingUserId;
+    private string _prefixId = "";
+    private string _prefixName = "";
+    private string _firstName = "";
+    private string _middleName = "";
+    private string _lastName = "";
+    private string _suffixId = "";
+    private string _suffixName = "";
+    private string _familyName = "";
+    private string _nickname = "";
+    private string _address1 = "";
+    private string _address2 = "";
+    private string _city = "";
+    private string _state = "";
+    private string _postal = "";
+    private string _country = Countries.DefaultCode;
+    private string _county = "";
+    private IReadOnlyList<PostalPlace> _places = [];
+    private string _email = "";
+    private string _password = "";
+    private string _role = AppRoles.Member;
+    private bool _active = true;
+    private List<EmailDraft> _emails = [];
+    private List<PhoneDraft> _phones = [];
+    private IReadOnlyList<LookupItem> _prefixes = [];
+    private IReadOnlyList<LookupItem> _suffixes = [];
+    private IReadOnlyList<LookupItem> _emailTypes = [];
+    private IReadOnlyList<LookupItem> _phoneTypes = [];
+
+    private bool IsEdit => _editingUserId is not null;
+
+    private string FormHeading
+    {
+        get
+        {
+            if (!IsEdit)
+                return "Add contact";
+
+            var name = $"{_firstName} {_lastName}".Trim();
+            return name.Length > 0 ? $"Update {name}" : "Update contact";
+        }
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadLookupsAsync();
+        ResetForm();
+        await LoadAsync();
+    }
+
+    private async Task LoadLookupsAsync()
+    {
+        if (_lookupsLoaded)
+            return;
+
+        try
+        {
+            var lookups = await Api.GetLookupsAsync(_lifetime.Token);
+            _prefixes = lookups.Where(item => item.Category == "Prefix").ToList();
+            _suffixes = lookups.Where(item => item.Category == "Suffix").ToList();
+            _emailTypes = lookups.Where(item => item.Category == "EmailType").ToList();
+            _phoneTypes = lookups.Where(item => item.Category == "PhoneType").ToList();
+            _lookupsLoaded = true;
+        }
+        catch (ApiException ex)
+        {
+            _error = ex.Message;
+        }
+    }
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            _users = await Api.GetUsersAsync(_lifetime.Token);
+            _error = null;
+        }
+        catch (ApiException ex)
+        {
+            _notice = null;
+            _error = ex.Message;
+        }
+    }
+
+    private void BeginAdd()
+    {
+        _formOpen = true;
+        _editingUserId = null;
+        ResetForm();
+        _notice = null;
+        _error = null;
+    }
+
+    private void BeginEdit(UserListItem user)
+    {
+        _formOpen = true;
+        _editingUserId = user.Id;
+        if (HasSavedName(user))
+        {
+            _prefixId = user.PrefixLookupId?.ToString() ?? "";
+            _prefixName = user.Prefix;
+            _firstName = user.FirstName;
+            _middleName = user.MiddleName;
+            _lastName = user.LastName;
+            _suffixId = user.SuffixLookupId?.ToString() ?? "";
+            _suffixName = user.Suffix;
+            _familyName = user.FamilyName;
+            _nickname = user.Nickname;
+        }
+        else
+        {
+            SplitDisplayName(user.DisplayName, out var first, out var last);
+            _prefixId = "";
+            _prefixName = "";
+            _firstName = first;
+            _middleName = "";
+            _lastName = last;
+            _suffixId = "";
+            _suffixName = "";
+            _familyName = "";
+            _nickname = "";
+        }
+
+        _address1 = user.Address1;
+        _address2 = user.Address2;
+        _city = user.City;
+        _state = UsStates.Normalize(user.State);
+        _postal = user.PostalCode;
+        _country = Countries.Normalize(user.Country);
+        _county = user.County;
+        LoadPlaces();
+        _email = user.Email;
+        _password = "";
+        _role = user.Role is AppRoles.TenantAdmin or AppRoles.Member ? user.Role : AppRoles.Member;
+        _active = user.IsActive;
+        _emails = ContactDrafts.FromEmails(user.Emails);
+        _phones = ContactDrafts.FromPhones(user.Phones);
+        if (_phones.Count == 0)
+            _phones = DefaultPhones();
+        _notice = null;
+        _error = null;
+    }
+
+    private void Cancel()
+    {
+        _formOpen = false;
+        _editingUserId = null;
+        _error = null;
+    }
+
+    private async Task SaveAsync()
+    {
+        _busy = true;
+        _notice = null;
+        try
+        {
+            if (_editingUserId is Guid userId)
+            {
+                var updated = await Api.UpdateUserAsync(userId, UpdateRequest(), _lifetime.Token);
+                _formOpen = false;
+                _editingUserId = null;
+                await LoadAsync();
+                if (_error is null)
+                    _notice = $"{updated.DisplayName} was updated.";
+            }
+            else
+            {
+                var created = await Api.CreateUserAsync(CreateRequest(), _lifetime.Token);
+                _formOpen = false;
+                ResetForm();
+                await LoadAsync();
+                if (_error is null)
+                    _notice = $"{created.DisplayName} was added.";
+            }
+        }
+        catch (ApiException ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task SetStatusAsync(UserListItem user)
+    {
+        _busy = true;
+        _notice = null;
+        try
+        {
+            var activating = !user.IsActive;
+            await Api.SetUserStatusAsync(user.Id, activating, _lifetime.Token);
+            await LoadAsync();
+            if (_error is null)
+                _notice = activating ? $"{user.DisplayName} was activated." : $"{user.DisplayName} was deactivated.";
+        }
+        catch (ApiException ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private CreateUserRequest CreateRequest() => new(
+        _email.Trim(),
+        AccountName(_firstName, _lastName),
+        _password,
+        _role,
+        ContactDrafts.EmailInputs(_emails),
+        ContactDrafts.PhoneInputs(_phones),
+        ParseLookup(_prefixId),
+        _firstName.Trim(),
+        _middleName.Trim(),
+        _lastName.Trim(),
+        ParseLookup(_suffixId),
+        _nickname.Trim(),
+        _familyName.Trim(),
+        _address1.Trim(),
+        _address2.Trim(),
+        _city.Trim(),
+        _state.Trim(),
+        _postal.Trim(),
+        string.IsNullOrWhiteSpace(_country) ? Countries.DefaultCode : _country.Trim(),
+        _county.Trim());
+
+    private UpdateUserRequest UpdateRequest() => new(
+        _email.Trim(),
+        AccountName(_firstName, _lastName),
+        _password,
+        _role,
+        _active,
+        ContactDrafts.EmailInputs(_emails),
+        ContactDrafts.PhoneInputs(_phones),
+        ParseLookup(_prefixId),
+        _firstName.Trim(),
+        _middleName.Trim(),
+        _lastName.Trim(),
+        ParseLookup(_suffixId),
+        _nickname.Trim(),
+        _familyName.Trim(),
+        _address1.Trim(),
+        _address2.Trim(),
+        _city.Trim(),
+        _state.Trim(),
+        _postal.Trim(),
+        string.IsNullOrWhiteSpace(_country) ? Countries.DefaultCode : _country.Trim(),
+        _county.Trim());
+
+    private void ResetForm()
+    {
+        _prefixId = "";
+        _prefixName = "";
+        _firstName = "";
+        _middleName = "";
+        _lastName = "";
+        _suffixId = "";
+        _suffixName = "";
+        _familyName = "";
+        _nickname = "";
+        _address1 = "";
+        _address2 = "";
+        _city = "";
+        _state = "";
+        _postal = "";
+        _country = Countries.DefaultCode;
+        _county = "";
+        _places = [];
+        _email = "";
+        _password = "";
+        _role = AppRoles.Member;
+        _active = true;
+        _emails = [];
+        _phones = DefaultPhones();
+    }
+
+    private List<PhoneDraft> DefaultPhones() =>
+    [
+        new() { PhoneTypeLookupId = PhoneTypeId("DESK"), IsActive = true },
+        new() { PhoneTypeLookupId = PhoneTypeId("MOBILE"), IsActive = true }
+    ];
+
+    private int PhoneTypeId(string code) =>
+        _phoneTypes.FirstOrDefault(item => item.Code.Equals(code, StringComparison.OrdinalIgnoreCase))?.LookupId
+        ?? _phoneTypes.FirstOrDefault()?.LookupId
+        ?? 0;
+
+    private static bool HasSavedName(UserListItem user) =>
+        !string.IsNullOrWhiteSpace(user.LastName)
+        || !string.IsNullOrWhiteSpace(user.MiddleName)
+        || !string.IsNullOrWhiteSpace(user.Prefix)
+        || !string.IsNullOrWhiteSpace(user.Suffix)
+        || !string.IsNullOrWhiteSpace(user.FamilyName)
+        || !string.IsNullOrWhiteSpace(user.Nickname)
+        || user.PrefixLookupId is not null
+        || user.SuffixLookupId is not null;
+
+    private static void SplitDisplayName(string displayName, out string first, out string last)
+    {
+        var display = displayName.Trim();
+        var space = display.LastIndexOf(' ');
+        if (space > 0)
+        {
+            first = display[..space];
+            last = display[(space + 1)..];
+        }
+        else
+        {
+            first = display;
+            last = "";
+        }
+    }
+
+    private static string AccountName(string first, string last)
+    {
+        var name = $"{first.Trim()} {last.Trim()}".Trim();
+        return name.Length >= 2 ? name : "Contact";
+    }
+
+    private static int? ParseLookup(string value) =>
+        int.TryParse(value, out var id) && id > 0 ? id : null;
+
+    private static IEnumerable<LookupItem> Choices(IReadOnlyList<LookupItem> items, string selectedId, string selectedName)
+    {
+        foreach (var item in items)
+            yield return item;
+
+        if (int.TryParse(selectedId, out var id) && items.All(item => item.LookupId != id))
+            yield return new LookupItem(id, "", "", string.IsNullOrWhiteSpace(selectedName) ? selectedId : selectedName);
+    }
+
+    private static IEnumerable<StateCode> StatesFor(string selected) =>
+        string.IsNullOrWhiteSpace(selected)
+        || UsStates.All.Any(state => state.Code.Equals(selected, StringComparison.OrdinalIgnoreCase))
+            ? UsStates.All
+            : new[] { new StateCode(selected, selected) }.Concat(UsStates.All);
+
+    private static IEnumerable<Country> CountriesFor(string selected) =>
+        string.IsNullOrWhiteSpace(selected)
+        || Countries.All.Any(country => country.Code.Equals(selected, StringComparison.OrdinalIgnoreCase))
+            ? Countries.All
+            : new[] { new Country(selected, selected) }.Concat(Countries.All);
+
+    private static string RoleLabel(string role) => role switch
+    {
+        AppRoles.TenantAdmin => "Customer admin",
+        AppRoles.Member => "Member",
+        _ => role
+    };
+
+    private string? RowClass(UserListItem user) =>
+        _formOpen && _editingUserId == user.Id ? "is-selected" : null;
+
+    private void ApplyFormPostal() =>
+        PostalLookup.Apply(_country, _postal, ref _city, ref _state, ref _county, out _places, fill: true);
+
+    private void LoadPlaces() =>
+        PostalLookup.Apply(_country, _postal, ref _city, ref _state, ref _county, out _places, fill: false);
+
+    private void SyncFormCity() => PostalLookup.SyncCity(_places, _city, ref _state, ref _county);
+
+    public void Dispose() => _lifetime.Cancel();
+}
