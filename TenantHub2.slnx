@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/TenantHub.Contracts/TenantHub.Contracts.csproj" />
+    <Project Path="src/TenantHub.Api/TenantHub.Api.csproj" />
+    <Project Path="src/TenantHub.Web/TenantHub.Web.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/TenantHub.Api.Tests/TenantHub.Api.Tests.csproj" />
+  </Folder>
+</Solution>
